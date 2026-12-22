@@ -4,16 +4,19 @@ import { ema, atr, rsi } from './indicators.js';
 
 const lastOf = a => a[a.length - 1];
 
+/** Trading days in a year: every day for crypto, whose last 31 bars span no more than a month. */
+export const perYear = b => (b.n > 31 && b.t[b.n - 1] - b.t[b.n - 32] < 33 * 86400 ? 365 : 252);
+
 /** Standard deviation of daily log returns over the last k days, as a yearly rate. */
-export function realisedVol(c, k) {
+export function realisedVol(c, k, year = 252) {
   const n = c.length; if (n < k + 1) return NaN;
   let s = 0, q = 0;
   for (let i = n - k; i < n; i++) { const r = Math.log(c[i] / c[i - 1]); s += r; q += r * r; }
-  return Math.sqrt(Math.max(0, (q - s * s / k) / (k - 1)) * 252);
+  return Math.sqrt(Math.max(0, (q - s * s / k) / (k - 1)) * year);
 }
 
 export function dailyStats(b, px) {
-  const n = b.n, c = b.c, last = px > 0 ? px : c[n - 1];
+  const n = b.n, c = b.c, last = px > 0 ? px : c[n - 1], Y = perYear(b);
   const ago = days => {                                   // close at or before a calendar date
     const t = b.t[n - 1] - days * 86400;
     if (b.t[0] > t) return NaN;
@@ -23,9 +26,9 @@ export function dailyStats(b, px) {
   const year = new Date(b.t[n - 1] * 1000).getUTCFullYear();
   let y = n - 1; while (y >= 0 && new Date(b.t[y] * 1000).getUTCFullYear() === year) y--;
   let hi = -Infinity, lo = Infinity, hiAt = 0, loAt = 0;
-  for (let i = Math.max(0, n - 252); i < n; i++) { if (b.h[i] > hi) { hi = b.h[i]; hiAt = b.t[i]; } if (b.l[i] < lo) { lo = b.l[i]; loAt = b.t[i]; } }
+  for (let i = Math.max(0, n - Y); i < n; i++) { if (b.h[i] > hi) { hi = b.h[i]; hiAt = b.t[i]; } if (b.l[i] < lo) { lo = b.l[i]; loAt = b.t[i]; } }
   let v = 0; const k = Math.min(20, n - 1); for (let i = n - 1 - k; i < n - 1; i++) v += b.v[i];
-  const v60 = realisedVol(c, Math.min(60, n - 1)), v252 = n > 130 ? realisedVol(c, Math.min(252, n - 1)) : v60;
+  const v60 = realisedVol(c, Math.min(60, n - 1), Y), v252 = n > 130 ? realisedVol(c, Math.min(Y, n - 1), Y) : v60;
   const vol = n > 130 ? (v60 + v252) / 2 : v60;
   const pct = x => (last / x - 1) * 100;
   return {
@@ -34,8 +37,8 @@ export function dailyStats(b, px) {
     ema: Object.fromEntries([9, 20, 100, 200].map(m => [m, lastOf(ema(c, m))])),
     atr: lastOf(atr(b, 14)), rsi: lastOf(rsi(c, 14)),
     hi, lo, hiAt, loAt, avgVol: v / k, lastVol: b.v[n - 1],
-    v20: realisedVol(c, Math.min(20, n - 1)), v60, v252, vol,
-    /** One standard deviation over `days` trading days, as a price range. */
+    v20: realisedVol(c, Math.min(20, n - 1), Y), v60, v252, vol,
+    /** One standard deviation over `days` of a year with 252 trading days, as a price range. */
     range: days => { const s = vol * Math.sqrt(days / 252); return [last * Math.exp(-s), last * Math.exp(s)]; },
   };
 }
@@ -53,4 +56,10 @@ export function trend(s) {
   if (long && !short) return 'A pullback inside a longer uptrend: above the 200-day average, below the 20-day.';
   if (!long && short) return 'A bounce inside a longer downtrend: above the 20-day average, still below the 200-day.';
   return `Mixed: above the ${list(above)}-day, below the ${list(below)}-day.`;
+}
+
+/** One line about a stock for the weekly list: price, moves and trend. */
+export function weekLine(sym, b, px) {
+  const s = dailyStats(b, px), pct = x => (x === x ? `${x > 0 ? '+' : ''}${x.toFixed(1)}%` : 'new');
+  return `${sym.s} ${sym.name}: ${s.last.toFixed(sym.dec)}, week ${pct(s.ret['1 week'])}, month ${pct(s.ret['1 month'])}, normal week ±${((s.range(5)[1] / s.last - 1) * 100).toFixed(1)}%. ${trend(s)}`;
 }

@@ -1,6 +1,6 @@
 // The folder beside the chart: briefing, projections, numbers.
 
-import { fmtPrice, fmtPct, fmtVol } from './chart.js';
+import { fmtPrice, fmtPct, fmtVol, fmtMove, fmtFull } from './chart.js';
 import { dailyStats, trend, HORIZON } from './stats.js';
 import { volumeProfile, niceStep } from './indicators.js';
 import { h, fill, icon, out, host } from './dom.js';
@@ -8,26 +8,30 @@ import { h, fill, icon, out, host } from './dom.js';
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export function dateLabel(d, year) { const [y, m, x] = d.split('-').map(Number); return `${x} ${MON[m - 1]}${year ? ' ' + y : ''}`; }
 export function stamp(ms) { return new Date(ms).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); }
-export function money(sym, p) { return (sym.cur || '') + fmtPrice(p, p >= 1000 ? 0 : sym.dec); }
+export function money(sym, p) { return fmtFull(sym, p, p >= 1000 ? 0 : sym.dec); }
 /** An estimate is a round number, so it is shown without empty decimals. */
-const est = (sym, p) => (sym.cur || '') + fmtPrice(p, Number.isInteger(p) || p >= 1000 ? 0 : sym.dec);
+const est = (sym, p) => fmtFull(sym, p, Number.isInteger(p) || p >= 1000 ? 0 : Math.min(sym.dec, Math.max(2, String(p).split('.')[1]?.length || 0)));
 const big = (sym, v) => { const a = Math.abs(v), [k, u] = a >= 1e12 ? [1e12, 'T'] : a >= 1e9 ? [1e9, 'B'] : [1e6, 'M'], x = a / k; return `${v < 0 ? '−' : ''}${sym.cur}${x.toFixed(x < 10 ? 2 : x < 100 ? 1 : 0)}${u}`; };
 /** Market value, price to earnings and the rest, from the filings and the current price. */
 export function company(sym, f, px) {
   if (!f) return [];
-  const cap = f.sh * px, month = d => `${MON[+d.slice(5, 7) - 1]} ${d.slice(0, 4)}`, has = v => v !== undefined && v !== null, year = `12 months to ${month(f.at)}`;
+  const cap = f.sh * px, month = d => `${MON[+d.slice(5, 7) - 1]} ${d.slice(0, 4)}`, has = v => v !== undefined && v !== null, show = k => has(f[k]) && !(sym.omit || '').includes(k), year = `12 months to ${month(f.at)}`;
   return [
     f.sh && ['Market value', big(sym, cap)],
     has(f.ni) && ['Price to earnings', f.ni > 0 ? (cap / f.ni).toFixed(cap / f.ni < 100 ? 1 : 0) : 'No profit', f.ni > 0 ? year : ''],
-    has(f.rev) && ['Sales', big(sym, f.rev), year],
-    has(f.grow) && ['Sales growth, latest quarter', fmtPct(f.grow, 0), `year on year, ${month(f.growAt)}`],
+    show('rev') && ['Sales', big(sym, f.rev), year],
+    show('grow') && ['Sales growth, latest quarter', fmtPct(f.grow, 0), `year on year, ${month(f.growAt)}`],
     has(f.op) && ['Operating profit', big(sym, f.op), year],
-    has(f.fcf) && ['Free cash flow', big(sym, f.fcf), year],
-    has(f.cash) && ['Cash and short-term investments', big(sym, f.cash)],
-    has(f.debt) && ['Debt and leases', big(sym, f.debt)],
+    show('fcf') && ['Free cash flow', big(sym, f.fcf), year],
+    show('cash') && ['Cash and short-term investments', big(sym, f.cash)],
+    show('debt') && ['Debt and leases', big(sym, f.debt)],
   ].filter(Boolean);
 }
 const signed = x => h('span', { class: x > 0 ? 'up' : x < 0 ? 'down' : '' }, fmtPct(x, Math.abs(x) >= 100 ? 0 : 1));
+/** The move between two prices, coloured; in basis points for a yield. */
+const moved = (sym, now, before) => (sym.unit === '%' ? h('span', { class: now > before ? 'up' : now < before ? 'down' : '' }, fmtMove(sym, now, before)) : signed((now / before - 1) * 100));
+/** The size of a move, without a direction. */
+const size = (sym, x) => (sym.unit === '%' ? `${(x * 100).toFixed(x < 0.1 ? 1 : 0)} bp` : money(sym, x));
 const IMPACT = { 1: ['up', 'Helps'], 0: ['flat', 'Mixed'], '-1': ['dn', 'Hurts'] };
 
 export const TABS = [['brief', 'Briefing'], ['proj', 'Projections'], ['stats', 'Numbers']];
@@ -113,18 +117,18 @@ export class Panel {
     const H = Object.entries(HORIZON).map(([k, H]) => ({ k, ...H, ...P[k] }));
     const lo = Math.min(px, ...H.map(x => x.bear)), hi = Math.max(px, ...H.map(x => x.bull)), pad = (hi - lo) * 0.04;
     const at = v => ((v - lo + pad) / (hi - lo + 2 * pad) * 100).toFixed(2) + '%';
-    const drift = P.px && Math.abs(px / P.px - 1) > 0.03;
+    const drift = P.px && Math.abs(px / P.px - 1) > 0.03, names = sym.cases || ['Bear', 'Base', 'Bull'];
     return [
       this.head('Where it could go', P.at, 'proj'), this.status('proj'),
-      h('p', { class: 'mute', text: (Math.abs(px / P.px - 1) < 0.0005 ? `Measured from the price of ${money(sym, px)}.` : `Written with the price at ${money(sym, P.px)}. Percentages are from ${money(sym, px)}, the latest price.`) + ' Estimates, not promises.' }),
-      drift && h('p', { class: 'warn', text: `The price has moved ${fmtPct((px / P.px - 1) * 100, 1)} since these were written, so read them with that in mind.` }),
+      h('p', { class: 'mute', text: (Math.abs(px / P.px - 1) < 0.0005 ? `Measured from the price of ${money(sym, px)}.` : `Written with the price at ${money(sym, P.px)}. ${sym.unit === '%' ? 'Changes' : 'Percentages'} are from ${money(sym, px)}, the latest price.`) + ' Estimates, not promises.' }),
+      drift && h('p', { class: 'warn', text: `The price has moved ${fmtMove(sym, px, P.px, 1)} since these were written, so read them with that in mind.` }),
       h('button', { class: 'btn', type: 'button', 'aria-pressed': this.hooks.projOn(), onclick: () => this.hooks.toggleProj() }, this.hooks.projOn() ? 'Hide on the chart' : 'Show on the chart'),
       H.map(x => h('section', { class: 'hz' },
         h('h3', null, x.label, h('span', { class: 'mute', text: ' to ' + dateLabel(new Date(P.at + x.cal * 864e5).toISOString().slice(0, 10), true) })),
-        h('div', { class: 'track', role: 'img', 'aria-label': `Bear ${est(sym, x.bear)}, base ${est(sym, x.base)}, bull ${est(sym, x.bull)}, now ${money(sym, px)}` },
+        h('div', { class: 'track', role: 'img', 'aria-label': `${names[0]} ${est(sym, x.bear)}, ${names[1]} ${est(sym, x.base)}, ${names[2]} ${est(sym, x.bull)}, now ${money(sym, px)}` },
           h('i', { class: 'seg down', style: { left: at(x.bear), right: `calc(100% - ${at(x.base)})` } }), h('i', { class: 'seg up', style: { left: at(x.base), right: `calc(100% - ${at(x.bull)})` } }),
           h('i', { class: 'now', style: { left: at(px) } }), h('i', { class: 'dot', style: { left: at(x.base) } })),
-        h('div', { class: 'cases' }, [['Bear', x.bear, 0], ['Base', x.base, 1], ['Bull', x.bull, 2]].map(([n, v, i]) => h('div', { class: 'case ' + n.toLowerCase() }, h('span', { class: 'mute', text: n }), h('b', { text: est(sym, v) }), signed((v / px - 1) * 100), h('span', { class: 'mute', text: `${x.p[i]}% chance` })))),
+        h('div', { class: 'cases' }, [['bear', x.bear, 0], ['base', x.base, 1], ['bull', x.bull, 2]].map(([n, v, i]) => h('div', { class: 'case ' + n }, h('span', { class: 'mute', text: names[i] }), h('b', { text: est(sym, v) }), moved(sym, v, px), h('span', { class: 'mute', text: `${x.p[i]}% chance` })))),
         h('p', { text: x.why }))),
       h('div', { class: 'two' },
         h('section', null, h('h3', { text: 'What would push it up' }), h('ul', { class: 'points' }, P.up.map(t => h('li', { text: t })))),
@@ -132,8 +136,8 @@ export class Panel {
       P.flip && h('section', null, h('h3', { text: 'What would change this view' }), h('p', { text: P.flip })),
       P.src?.length > 0 && h('p', { class: 'mute srcs' }, 'Sources: ', P.src.map((s, i) => [i ? ', ' : '', out(s.url, s.t)])),
       h('details', { open: this.how, ontoggle: e => { this.how = e.currentTarget.open; } }, h('summary', { id: 'how', text: 'How these numbers are built' }),
-        h('p', { text: 'Bear and bull start from how much this price really moves: one standard deviation of its daily returns, averaged over the last 60 days and the last year, scaled to each horizon. About two outcomes in three land inside such a range if the future is as jumpy as the past. A dated event can widen one side, and the text says so when it does.' }),
-        h('p', { text: 'Base starts from the analyst consensus, cut back because price targets usually run ahead of prices, then adjusted for the trend and the levels on the chart. The chances are judgement, not a formula.' })),
+        h('p', { text: `${names[0]} and ${names[2].toLowerCase()} start from how much this price really moves: one standard deviation of its daily returns, averaged over the last 60 days and the last year, scaled to each horizon. About two outcomes in three land inside such a range if the future is as jumpy as the past. A dated event can widen one side, and the text says so when it does.` }),
+        h('p', { text: `Base starts from ${sym.type === 'stock' ? 'the analyst consensus, cut back because price targets usually run ahead of prices' : 'the published forecasts of banks and agencies'}, then adjusted for the trend and the levels on the chart. The chances are judgement, not a formula.` })),
     ];
   }
 
@@ -144,29 +148,29 @@ export class Panel {
     if (!daily) return h('p', { class: 'mute pad', text: 'Loading…' });
     const co = company(sym, this.d.facts, px);
     const s = dailyStats(daily, px), m = p => money(sym, p), pos = Math.max(0, Math.min(100, (px - s.lo) / (s.hi - s.lo) * 100));
-    const row = (k, v, x) => h('tr', null, h('th', { scope: 'row', text: k }), h('td', null, v), h('td', null, x ?? ''));
+    const part = x => (sym.unit === '%' ? '' : `${(x / px * 100).toFixed(1)}%`), row = (k, v, x) => h('tr', null, h('th', { scope: 'row', text: k }), h('td', null, v), h('td', null, x ?? ''));
     let P = null;
-    if (five?.n) P = volumeProfile(five, 0, five.n - 1, niceStep((Math.max(...five.h) - Math.min(...five.l)) / 80));
+    if (five?.n) P = volumeProfile(five, 0, five.n - 1, niceStep((Math.max(...five.h) - Math.min(...five.l)) / 80), sym.byTime);
     const when = t => { const d = new Date(t * 1000).toISOString(); return tf === 'Y' ? d.slice(0, 4) : tf === 'M' ? MON[+d.slice(5, 7) - 1] + ' ' + d.slice(0, 4) : dateLabel(d.slice(0, 10), tf === 'W'); };
     return [
       h('header', { class: 'sec-head' }, h('div', null, h('h2', { text: 'The numbers' }), h('p', { class: 'mute', text: trend(s) }))),
-      h('section', null, h('h3', { text: 'Performance' }), h('div', { class: 'perf' }, Object.entries(s.ret).filter(([, v]) => v === v).map(([k, v]) => h('div', null, h('span', { class: 'mute', text: k }), signed(v))))),
+      h('section', null, h('h3', { text: 'Performance' }), h('div', { class: 'perf' }, Object.entries(s.ret).filter(([, v]) => v === v).map(([k, v]) => h('div', null, h('span', { class: 'mute', text: k }), moved(sym, px, px / (1 + v / 100)))))),
       h('section', null, h('h3', { text: s.n < 252 ? `Range since listing on ${dateLabel(new Date(daily.t[0] * 1000).toISOString().slice(0, 10), true)}` : '52-week range' }), h('div', { class: 'track plain', role: 'img', 'aria-label': `${pos.toFixed(0)}% of the way from low to high` }, h('i', { class: 'now', style: { left: pos + '%' } })),
         h('div', { class: 'ends' }, h('span', null, m(s.lo), h('small', { class: 'mute', text: ' ' + dateLabel(new Date(s.loAt * 1000).toISOString().slice(0, 10)) })), h('span', null, m(s.hi), h('small', { class: 'mute', text: ' ' + dateLabel(new Date(s.hiAt * 1000).toISOString().slice(0, 10)) })))),
       co.length > 0 && h('section', null, h('h3', { text: 'The company' }), h('table', { class: 'nums' }, h('tbody', null, co.map(([k, v, x]) => h('tr', null, h('th', { scope: 'row' }, k, x && h('small', { class: 'mute', text: x })), h('td', { text: v })))))),
-      h('section', null, h('h3', { text: 'Daily averages' }), h('table', { class: 'nums' }, h('tbody', null, [9, 20, 100, 200].map(k => (s.ema[k] === s.ema[k] ? row(`EMA ${k}`, m(s.ema[k]), h('span', null, signed((px / s.ema[k] - 1) * 100), h('span', { class: 'mute', text: ' from it' }))) : row(`EMA ${k}`, 'Too little history')))))),
+      h('section', null, h('h3', { text: 'Daily averages' }), h('table', { class: 'nums' }, h('tbody', null, [9, 20, 100, 200].map(k => (s.ema[k] === s.ema[k] ? row(`EMA ${k}`, m(s.ema[k]), h('span', null, moved(sym, px, s.ema[k]), h('span', { class: 'mute', text: ' from it' }))) : row(`EMA ${k}`, 'Too little history')))))),
       h('section', null, h('h3', { text: 'How much it moves' }), h('table', { class: 'nums' }, h('tbody', null,
-        row('Average day (ATR 14)', m(s.atr), `${(s.atr / px * 100).toFixed(1)}%`),
-        row('Normal week, up or down', `±${m(s.range(5)[1] - px)}`, `${((s.range(5)[1] / px - 1) * 100).toFixed(1)}%`),
-        row('Normal month, up or down', `±${m(s.range(21)[1] - px)}`, `${((s.range(21)[1] / px - 1) * 100).toFixed(1)}%`),
+        row('Average day (ATR 14)', size(sym, s.atr), part(s.atr)),
+        row('Normal week, up or down', `±${size(sym, s.range(5)[1] - px)}`, part(s.range(5)[1] - px)),
+        row('Normal month, up or down', `±${size(sym, s.range(21)[1] - px)}`, part(s.range(21)[1] - px)),
         row('Volatility, last 20 days', `${(s.v20 * 100).toFixed(0)}% a year`), row('Volatility, last 60 days', `${(s.v60 * 100).toFixed(0)}% a year`), row('RSI 14', s.rsi.toFixed(0), s.rsi > 70 ? 'stretched up' : s.rsi < 30 ? 'stretched down' : ''),
-        s.avgVol > 0 && row('Volume, 20-day average', fmtVol(s.avgVol))))),
-      P && h('section', null, h('h3', { text: `Volume profile, last ${sym.isin ? 'year' : '60 days'}` }), h('table', { class: 'nums' }, h('tbody', null,
-        row('Most traded price (POC)', m(P.poc), signed((px / P.poc - 1) * 100)), row('Value area high', m(P.vah), signed((px / P.vah - 1) * 100)), row('Value area low', m(P.val), signed((px / P.val - 1) * 100)))),
-        h('p', { class: 'mute', text: 'Seven tenths of the volume changed hands between the value area low and high.' })),
+        s.avgVol > 0 && row('Volume, 20-day average', (sym.type === 'crypto' ? '$' : '') + fmtVol(s.avgVol))))),
+      P && h('section', null, h('h3', { text: `${sym.byTime ? 'Price' : 'Volume'} profile, last ${sym.isin ? 'year' : '60 days'}` }), h('table', { class: 'nums' }, h('tbody', null,
+        row(sym.byTime ? 'Longest at (POC)' : 'Most traded price (POC)', m(P.poc), moved(sym, px, P.poc)), row('Value area high', m(P.vah), moved(sym, px, P.vah)), row('Value area low', m(P.val), moved(sym, px, P.val)))),
+        h('p', { class: 'mute', text: sym.byTime ? 'Built from the time spent at each price, because the source has no reliable volume here. Seven tenths of the time was spent between the value area low and high.' : 'Seven tenths of the volume changed hands between the value area low and high.' })),
       bars && !['5m', '15m', '30m', '1h', '4h'].includes(tf) && h('section', null, h('h3', { text: 'Latest bars' }), h('div', { class: 'scroll' }, h('table', { class: 'bars', id: 'latest-bars' },
         h('thead', null, h('tr', null, ['Date', 'Open', 'High', 'Low', 'Close', 'Change'].map(t => h('th', { scope: 'col', text: t })))),
-        h('tbody', null, Array.from({ length: Math.min(15, bars.n - 1) }, (_, k) => bars.n - 1 - k).map(i => h('tr', null, h('th', { scope: 'row', text: when(bars.t[i]) }), ['o', 'h', 'l', 'c'].map(f => h('td', { text: fmtPrice(bars[f][i], sym.dec) })), h('td', null, signed((bars.c[i] / bars.c[i - 1] - 1) * 100)))))))),
+        h('tbody', null, Array.from({ length: Math.min(15, bars.n - 1) }, (_, k) => bars.n - 1 - k).map(i => h('tr', null, h('th', { scope: 'row', text: when(bars.t[i]) }), ['o', 'h', 'l', 'c'].map(f => h('td', { text: fmtPrice(bars[f][i], sym.dec) })), h('td', null, moved(sym, bars.c[i], bars.c[i - 1])))))))),
     ];
   }
 }

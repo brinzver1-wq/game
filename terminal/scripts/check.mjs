@@ -41,7 +41,7 @@ for (const sym of SYMBOLS) {
     if (!(x.why?.length > 120)) say(`${k}: explanation too short`);
     const w = x.bull - x.bear; if (w <= prev) say(`${k}: range is not wider than the one before`); prev = w;
     const [lo, hi] = st.range(H.days), r = v => Math.log(v / px) / (st.vol * Math.sqrt(H.days / 252));
-    if (r(x.bear) < -1.6 || r(x.bear) > -0.4 || r(x.bull) > 1.9 || r(x.bull) < 0.4) note.push(`${sym.s} ${k}: bear ${r(x.bear).toFixed(2)}σ, bull ${r(x.bull).toFixed(2)}σ (1σ is ${lo.toFixed(0)} to ${hi.toFixed(0)})`);
+    if (r(x.bear) < -1.6 || r(x.bear) > -0.4 || r(x.bull) > 1.9 || r(x.bull) < 0.4) note.push(`${sym.s} ${k}: bear ${r(x.bear).toFixed(2)}σ, bull ${r(x.bull).toFixed(2)}σ (1σ is ${lo.toFixed(Math.min(sym.dec, 3))} to ${hi.toFixed(Math.min(sym.dec, 3))})`);
   }
 }
 const W = JSON.parse(await read('notes/week.json') || 'null');

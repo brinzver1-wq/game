@@ -1,7 +1,8 @@
 // One chart with its legend. The app owns one, two or four of these.
 
-import { Chart, EMA_SET, fmtPrice, fmtVol, fmtPct } from './chart.js';
+import { Chart, EMA_SET, fmtPrice, fmtVol, fmtMove } from './chart.js';
 import { TIMEFRAMES, LIVE, loadBars, loadBase, tradeDay } from './data.js';
+import { perYear } from './stats.js';
 import { h, icon } from './dom.js';
 
 export const TF_LABEL = { '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1h', '4h': '4h', D: 'D', W: 'W', M: 'M', Y: 'Y' };
@@ -19,7 +20,7 @@ export function keyLevels(daily, tf, today = 0) {
     let a = z; while (a > 0 && wk(daily.t[a - 1]) === wk(daily.t[z])) a--;
     out.push({ p: hi(a, z), label: 'Prior week high' }, { p: lo(a, z), label: 'Prior week low' });
   } else if (tf === 'D' || tf === 'W') {
-    const w = n < 252 ? 'Record' : '52-week'; out.push({ p: hi(n - 252, n - 1), label: w + ' high' }, { p: lo(n - 252, n - 1), label: w + ' low' });
+    const y = perYear(daily), w = n < y ? 'Record' : '52-week'; out.push({ p: hi(n - y, n - 1), label: w + ' high' }, { p: lo(n - y, n - 1), label: w + ' low' });
   } else out.push({ p: hi(0, n - 1), label: 'Record high' });
   return out;
 }
@@ -124,9 +125,9 @@ export class Pane {
     const prev = i ? C.bars.c[i - 1] : C.bars.o[i], chg = C.bars.c[i] - prev;
     const tight = this.el.clientWidth < 560, f = v => fmtPrice(v, tight && v >= 1000 ? 0 : d);
     for (const k of ['o', 'h', 'l', 'c']) c[k].textContent = f(b[k][i]);
-    c.chg.textContent = `${chg > 0 ? '+' : ''}${fmtPrice(chg, d)} (${fmtPct(chg / prev * 100)})`;
+    c.chg.textContent = `${chg > 0 ? '+' : ''}${fmtPrice(chg, d)} (${fmtMove(this.sym, prev + chg, prev)})`;
     c.chg.className = 'chg ' + (chg >= 0 ? 'up' : 'down');
-    c.v.textContent = fmtVol(C.bars.v[i]);
+    c.v.textContent = (this.sym.type === 'crypto' ? '$' : '') + fmtVol(C.bars.v[i]); c.v.parentElement.hidden = !C.hasVol;
     for (const n of EMA_SET) { const v = C.ema[n][i]; c['e' + n].textContent = v === v ? f(v) : '–'; }
     this.emas.forEach((el, k) => { const on = !!C.o.ema[EMA_SET[k]]; el.classList.toggle('off', !on); el.setAttribute('aria-pressed', on); });
   }

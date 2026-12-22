@@ -45,7 +45,7 @@ const RULES = `Rules:
 - If the company is Anthropic (ANT), stay strictly with published facts and analyst figures: Claude is made by Anthropic.`;
 
 function facts(sym, f) {
-  return `Instrument: ${sym.name} (${sym.s}${sym.s === 'KRKG' ? ', Krka d.d., Ljubljana Stock Exchange' : ''})
+  return `Instrument: ${sym.name} (${sym.s}${sym.s === 'KRKG' ? ', Krka d.d., Ljubljana Stock Exchange' : ''})${sym.tell ? '\n' + sym.tell : ''}
 Today: ${today()}
 ${f}`;
 }
@@ -72,7 +72,7 @@ const PROJ_FORMAT = `Return one JSON object:
 }
 How to build the numbers:
 - Bear and bull are where the price ends up if that case plays out. Keep them close to the one-standard-deviation range given above unless a dated event justifies more, and say so if it does.
-- Base starts from the analyst consensus you find, cut back for how such targets usually overshoot, and adjusted for the trend and levels given above.
+- Base starts from the analyst consensus you find (for a market: published bank and agency forecasts), cut back for how such targets usually overshoot, and adjusted for the trend and levels given above.
 - p adds up to 100. bear < base < bull.
 - why must name the numbers it rests on: the consensus, the levels, the dated events.`;
 

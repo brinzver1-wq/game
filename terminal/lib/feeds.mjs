@@ -31,6 +31,8 @@ async function yahoo(path) {
 
 /** The local date of a moment. */
 const dateIn = (tz, t) => new Date((t + tzOffset(tz, t)) * 1000).toISOString().slice(0, 10);
+/** The trading day a moment belongs to. Sunday evening's futures belong to Monday. */
+const dayOf = (sym, t) => new Date(tradeDay(sym, t) * 864e5).toISOString().slice(0, 10);
 
 // ---------------------------------------------------------------- bars
 
@@ -48,7 +50,12 @@ export async function bars(id, base, tail = false) {
   const r = j.chart?.result?.[0];
   if (!r) throw new Error(`${id}: ${j.chart?.error?.description || 'no data'}`);
   const rows = tidy(r, sym, base);
-  if (base === '1d') return sym.type === 'future' ? mend(sym, rows, await bars(id, '1h', tail && 'month').catch(() => [])) : rows;
+  // No volume, or none that can be trusted: for crypto it is only the change of a 24-hour total, so hours don't add up to days.
+  if (sym.byTime && (base !== '1d' || sym.dry)) for (const b of rows) b[5] = 0;
+  if (base === '1d') {
+    const fix = { future: mend, currency: closed }[sym.type];
+    return fix ? fix(rows, fromHours(sym, await bars(id, '1h', tail && 'month').catch(() => []))) : rows;
+  }
   return sym.type === 'stock' ? weigh(rows, sym, r, base === '1h' && await bars(id, '5m', true).catch(() => [])) : rows;
 }
 
@@ -85,14 +92,18 @@ function hours(d) {
   });
 }
 
-/** In the week a futures contract expires, Yahoo's daily bars stay with it (the last one stops at the 9:30
- *  settlement) while the hourly bars are already on the next contract. Take those days from the hourly bars. */
-function mend(sym, days, hourly) {
+/** Trading days put together from hourly bars. The last field counts the hours. */
+function fromHours(sym, hourly) {
   const S = new Map();
   for (const [t, o, h, l, c, v] of hourly) {
-    const k = new Date(tradeDay(sym, t) * 864e5).toISOString().slice(0, 10), x = S.get(k);
+    const k = dayOf(sym, t), x = S.get(k);
     if (!x) S.set(k, [k, o, h, l, c, v, 1]); else { x[2] = Math.max(x[2], h); x[3] = Math.min(x[3], l); x[4] = c; x[5] += v; x[6]++; }
   }
+  return S;
+}
+/** In the week a futures contract expires, Yahoo's daily bars stay with it (the last one stops at the 9:30
+ *  settlement) while the hourly bars are already on the next contract. Take those days from the hourly bars. */
+function mend(days, S) {
   return days.map((r, i) => {
     const x = S.get(r[0]); if (!x || x[6] < 18) return r;
     const off = [1, 2, 3].map(j => x[j] / r[j] - 1);
@@ -101,15 +112,26 @@ function mend(sym, days, hourly) {
   });
 }
 
+/** Yahoo's daily currency bars repeat the open as the close, and a few days of 2008 hold prices of another month.
+ *  Take the last years from the hourly bars. Before that a day ends where the next one opens. */
+function closed(days, S) {
+  const far = (a, b) => Math.abs(a[1] / b[1] - 1) > 0.03;
+  const ok = days.filter((r, i) => !(i && days[i + 1] && far(r, days[i - 1]) && far(r, days[i + 1]) && !far(days[i - 1], days[i + 1])));
+  return ok.map((r, i) => {
+    const x = S.get(r[0]), c = ok[i + 1]?.[1];
+    if (x && (x[6] > 18 || !c)) return x.slice(0, 6);
+    return c && Math.abs(r[4] / r[1] - 1) < 0.0004 ? [r[0], r[1], Math.max(r[2], c), Math.min(r[3], c), c, 0] : r;
+  });
+}
+
 function tidy(r, sym, base) {
   const T = r.timestamp || [], Q = r.indicators.quote[0], out = [], sec = SEC[base], daily = base === '1d';
-  const session = t => (sym.type === 'future' ? new Date(tradeDay(sym, t) * 864e5).toISOString().slice(0, 10) : dateIn(sym.tz, t));     // Sunday evening's futures belong to Monday
   const local = t => Math.floor((t + tzOffset(sym.tz, t)) / 86400), end = r.meta.currentTradingPeriod?.regular?.end;
-  const shut = t => sym.type === 'stock' && ((t + tzOffset(sym.tz, t)) % 86400 >= sym.close || t >= end);
+  const shut = t => (sym.type === 'stock' || sym.type === 'index') && ((t + tzOffset(sym.tz, t)) % 86400 >= sym.close || t >= end);
   for (let i = 0; i < T.length; i++) {
     const c = Q.close[i]; if (!(c > 0)) continue;
     const o = Q.open[i] > 0 ? Q.open[i] : c, h = Math.max(Q.high[i] || c, o, c), l = Math.min(Q.low[i] > 0 ? Q.low[i] : c, o, c), v = Q.volume[i] || 0;
-    const last = out[out.length - 1]; let t = daily ? session(T[i]) : T[i];
+    const last = out[out.length - 1]; let t = daily ? dayOf(sym, T[i]) : T[i];
     // The bar still forming, and the closing price after the bell, can arrive as an extra row: fold them in.
     if (last && (daily ? last[0] === t : t - last[0] < sec || (shut(t) && local(t) === local(last[0])))) { last[2] = Math.max(last[2], h); last[3] = Math.min(last[3], l); last[4] = c; last[5] = Math.max(last[5], v); continue; }
     if (!daily && last && local(t) === local(last[0])) t = last[0] + Math.floor((t - last[0]) / sec) * sec;
@@ -118,8 +140,10 @@ function tidy(r, sym, base) {
   return out;
 }
 
-const num = x => String(+x.toFixed(x < 10 ? 4 : 2));
-export const toCsv = rows => 't,o,h,l,c,v\n' + rows.map(r => `${r[0]},${num(r[1])},${num(r[2])},${num(r[3])},${num(r[4])},${Math.round(r[5])}`).join('\n') + '\n';
+export function toCsv(rows, dec = 2) {
+  const num = x => String(+x.toFixed(x < 10 ? Math.max(4, dec + 1) : Math.max(2, dec)));
+  return 't,o,h,l,c,v\n' + rows.map(r => `${r[0]},${num(r[1])},${num(r[2])},${num(r[3])},${num(r[4])},${Math.round(r[5])}`).join('\n') + '\n';
+}
 
 // ---------------------------------------------------------------- quotes and headlines
 
@@ -127,13 +151,14 @@ export const toCsv = rows => 't,o,h,l,c,v\n' + rows.map(r => `${r[0]},${num(r[1]
 export async function quotes(ids) {
   const all = ids.map(id => BY_ID.get(id)).filter(Boolean), list = all.filter(s => !s.isin), out = {};
   await Promise.all(all.filter(s => s.isin).map(async s => { const q = await ljseQuote(s, get).catch(() => null); if (q) out[s.s] = { p: q.p, pc: q.pc, t: q.t, spark: thin(q.path, 40) }; }));
-  for (let i = 0; i < list.length; i += 15) {
-    const part = list.slice(i, i + 15), [today] = await Promise.all([lines(part, '1d'), recall(part)]);
+  const parts = []; for (let i = 0; i < list.length; i += 15) parts.push(list.slice(i, i + 15));
+  await Promise.all(parts.map(async part => {
+    const [today] = await Promise.all([lines(part, '1d'), recall(part), days(part)]);
     for (const [s, { m, rows }] of today) {
-      const q = out[s.s] = { p: m.regularMarketPrice, pc: m.previousClose ?? m.chartPreviousClose, t: m.regularMarketTime, spark: thin(path(s, rows), 40) };
-      if (m.hasPrePostMarketData && m.fulldayPrice > 0 && m.fulldayPrice !== q.p && !open(m)) q.x = m.fulldayPrice;
+      const q = out[s.s] = { p: m.regularMarketPrice, pc: before(s, m.regularMarketTime) ?? m.previousClose ?? m.chartPreviousClose, t: m.regularMarketTime, spark: thin(path(s, rows), 40) };
+      if (s.type === 'stock' && m.hasPrePostMarketData && m.fulldayPrice > 0 && m.fulldayPrice !== q.p && !open(m)) q.x = m.fulldayPrice;
     }
-  }
+  }));
   return out;
 }
 /** Five-minute closes of up to 15 symbols, as [time, close]. */
@@ -152,6 +177,12 @@ async function recall(part) {
   const due = part.filter(s => !(Date.now() - past.get(s)?.at < 1800e3)); if (!due.length) return;
   for (const [s, { rows }] of await lines(due, '5d').catch(() => [])) past.set(s, { at: Date.now(), rows });
 }
+/** Yahoo's previous close is a day too old for some indices and currencies, so theirs comes from the daily bars. */
+const daily = new Map();
+async function days(part) {
+  await Promise.all(part.filter(s => (s.type === 'index' || s.kind === 'Currency') && !(Date.now() - daily.get(s)?.at < 600e3)).map(async s => { const rows = await bars(s.s, '1d', true).catch(() => null); if (rows) daily.set(s, { at: Date.now(), rows }); }));
+}
+const before = (s, t) => daily.get(s)?.rows.findLast(r => r[0] < dayOf(s, t))?.[4];
 /** Today so far, led in by the session before: at least one full trading day, and always the step from the last close to today. */
 function path(s, today) {
   const start = today[0]?.[0] ?? Infinity, before = (past.get(s)?.rows || []).filter(r => r[0] < start);
@@ -162,7 +193,7 @@ export function thin(a, n) { if (a.length <= n) return a; const out = []; for (l
 
 export async function news(id) {
   const sym = BY_ID.get(id); if (!sym) throw new Error('Unknown symbol');
-  const q = sym.type === 'stock' && !sym.isin ? sym.s : sym.short || sym.name;
+  const q = sym.ask || (sym.type === 'stock' && !sym.isin ? sym.y : sym.short || sym.name);
   const j = await yahoo(`/v1/finance/search?q=${encodeURIComponent(q)}&newsCount=10&quotesCount=0&enableFuzzyQuery=false`);
   return (j.news || []).filter(n => /^https:/.test(n.link)).map(n => ({ h: n.title, src: n.publisher, url: n.link, t: n.providerPublishTime })).sort((a, b) => b.t - a.t).slice(0, 8);
 }

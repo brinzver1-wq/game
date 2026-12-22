@@ -2,11 +2,11 @@
 
 import { SYMBOLS, GROUPS, BY_ID } from './symbols.js';
 import { TIMEFRAMES, TF_KEYS, LIVE, loadBase, loadBars, refreshBase, onBars, tzOffset, tradeDay } from './data.js';
-import { EMA_SET, fmtPrice, fmtPct } from './chart.js';
+import { EMA_SET, fmtPrice, fmtPct, fmtMove, fmtFull } from './chart.js';
 import { Pane, TF_LABEL } from './panes.js';
 import { Panel, stamp, company } from './panel.js';
 import { renderWeek, tickWeek } from './week.js';
-import { dailyStats, trend, HORIZON } from './stats.js';
+import { dailyStats, trend, weekLine, HORIZON } from './stats.js';
 import { h, fill, icon, spark, $ } from './dom.js';
 import { local, keep, load, save, connect } from './store.js';
 import * as AI from './ai.js';
@@ -14,7 +14,7 @@ import * as AI from './ai.js';
 // ---------------------------------------------------------------- state
 
 const BASE = {
-  view: 'chart', tab: 'brief', mob: 'chart', layout: 1, active: 0, tz: 'exchange', rail: false,
+  view: 'chart', tab: 'brief', mob: 'chart', layout: 1, active: 0, tz: 'exchange', rail: false, shut: [],
   panes: [{ s: 'NQ', tf: 'D' }, { s: 'NVDA', tf: '1h' }, { s: 'ES', tf: '1h' }, { s: 'GC', tf: '1h' }],
   opts: { type: 'candles', log: false, ema: { 9: true, 20: true, 100: true, 200: true }, vol: true, vp: 'visible', vwap: false, rsi: false, levels: true, proj: false, magnet: true },
 };
@@ -110,22 +110,34 @@ function build() {
 
 // ---------------------------------------------------------------- watchlist
 
-const rows = new Map();
+const rows = new Map(), folds = new Map();
 function buildList() {
-  fill(el.list, GROUPS.map(g => h('section', null, h('h2', { text: g }), SYMBOLS.filter(s => s.group === g).map(s => {
+  fill(el.list, GROUPS.map(g => h('section', null, h('h2', null, foldBtn(g)), SYMBOLS.filter(s => s.group === g).map(s => {
     const r = { p: h('b'), c: h('span'), k: h('span', { class: 'k' }) };
     r.el = h('button', { type: 'button', class: 'row', data: { s: s.s }, onclick: () => openSymbol(s.s), onpointerenter: () => prefetch(s) }, h('span', { class: 'id' }, h('b', { text: s.s }), h('span', { text: s.short || s.name })), r.k, h('span', { class: 'v' }, r.p, r.c));
     rows.set(s.s, r);
     return r.el;
   }))), el.fresh = h('p', { class: 'mute fresh' }));
+  for (const g of S.shut) fold(g, true);
+}
+function foldBtn(g) {
+  const b = h('button', { type: 'button', 'aria-expanded': 'true', onclick: () => fold(g, b.getAttribute('aria-expanded') === 'true') }, icon('down'), g);
+  folds.set(g, b);
+  return b;
+}
+/** Close or open one group of the list. */
+function fold(g, shut) {
+  const b = folds.get(g); if (!b) return;
+  b.setAttribute('aria-expanded', !shut); b.closest('section').classList.toggle('shut', shut);
+  S.shut = [...S.shut.filter(x => x !== g), ...(shut ? [g] : [])]; remember();
 }
 function prefetch(sym) { if (!LIVE) loadBars(sym, act()?.tf || 'D').catch(() => {}); note(sym.s); }
 function paintList() {
   for (const [s, r] of rows) {
     const q = quotes[s], sym = BY_ID.get(s);
     if (q) {
-      const c = (q.p / q.pc - 1) * 100, t = fmtPrice(q.p, sym.dec);
-      if (r.p.textContent !== t) { r.p.textContent = t; r.c.textContent = fmtPct(c); r.c.className = c >= 0 ? 'up' : 'down'; }
+      const c = q.p - q.pc, t = fmtPrice(q.p, sym.dec) + (sym.unit || '');
+      if (r.p.textContent !== t) { r.p.textContent = t; r.c.textContent = fmtMove(sym, q.p, q.pc); r.c.className = c >= 0 ? 'up' : 'down'; }
       const x = outside(s), key = x ? x.p : q.spark;
       if (r.sp !== key) { r.sp = key; fill(r.k, x ? [h('small', { class: 'mute', text: x.short }), h('span', { class: x.c >= 0 ? 'up' : 'down', text: fmtPct(x.c) })] : spark(q.spark, 46, 22, c >= 0)); r.k.classList.toggle('ext', !!x); }
     } else r.p.textContent = '–';
@@ -139,9 +151,9 @@ function paintTop() {
   const sym = cur(), q = quotes[sym.s];
   el.symS.textContent = sym.s; el.symN.textContent = sym.name;
   if (q) {
-    const d = q.p - q.pc, c = d / q.pc * 100;
+    const d = q.p - q.pc;
     el.price.textContent = money2(sym, q.p);
-    el.chg.textContent = `${d > 0 ? '+' : ''}${fmtPrice(d, sym.dec)} (${fmtPct(c)})`;
+    el.chg.textContent = `${d > 0 ? '+' : ''}${fmtPrice(d, sym.dec)} (${fmtMove(sym, q.p, q.pc)})`;
     el.chg.className = 'chg ' + (d >= 0 ? 'up' : 'down');
     // Yahoo passes futures on about ten minutes late, and a closed market has an old last price.
     el.when.textContent = LIVE && !cut && asOf - q.t * 1000 < 180000 ? 'Live' : 'at ' + stamp(q.t * 1000);
@@ -150,7 +162,7 @@ function paintTop() {
   fill(el.ext, x && [h('span', { class: 'mute', text: x.name + ' ' }), h('b', { text: fmtPrice(x.p, sym.dec) }), ' ', h('span', { class: x.c >= 0 ? 'up' : 'down', text: fmtPct(x.c) })]);
   document.title = q && LIVE ? `${sym.s} ${fmtPrice(q.p, sym.dec)}` : 'Trading terminal';
 }
-const money2 = (sym, p) => sym.cur + fmtPrice(p, sym.dec);
+const money2 = (sym, p) => fmtFull(sym, p);
 
 // ---------------------------------------------------------------- toolbar
 
@@ -242,6 +254,7 @@ function openSymbol(s) {
   el.sel.hidden = true;
   act().show(sym, P.tf);
   paintActive();
+  fold(sym.group, false);
   rows.get(s).el.scrollIntoView({ block: 'nearest' });
 }
 function setTf(k) {
@@ -343,8 +356,8 @@ function setWeek(w) {
 async function factText(sym) {
   const b = await loadBase(sym, '1d'), s = dailyStats(b, px(sym.s)), f = x => fmtPrice(x, sym.dec), r = k => { const [a, z] = s.range(HORIZON[k].days); return `${f(a)} to ${f(z)}`; };
   const x = outside(sym.s), co = company(sym, facts[sym.s], s.last);
-  return `Last price: ${sym.cur}${f(s.last)} (${stamp(asOf || Date.now())})${x ? `. ${x.name}: ${f(x.p)} (${fmtPct(x.c)})` : ''}
-Performance: ${Object.entries(s.ret).filter(([, v]) => v === v).map(([k, v]) => `${k} ${fmtPct(v, 1)}`).join(', ')}
+  return `Last price: ${money2(sym, s.last)} (${stamp(asOf || Date.now())})${x ? `. ${x.name}: ${f(x.p)} (${fmtPct(x.c)})` : ''}
+Performance: ${Object.entries(s.ret).filter(([, v]) => v === v).map(([k, v]) => `${k} ${fmtMove(sym, s.last, s.last / (1 + v / 100), 1)}`).join(', ')}
 52-week range: ${f(s.lo)} to ${f(s.hi)}
 Daily averages: ${[9, 20, 100, 200].map(k => `EMA${k} ${f(s.ema[k])}`).join(', ')}. ${trend(s)}
 Realised volatility: ${(s.vol * 100).toFixed(0)}% a year. One-standard-deviation range: ${r('m1')} in one month, ${r('m6')} in six months, ${r('y1')} in a year.${co.length ? `\nFrom the filings: ${co.map(c => `${c[0]} ${c[1]}${c[2] ? ` (${c[2]})` : ''}`).join(', ')}.` : ''}`;
@@ -369,9 +382,9 @@ function refreshNote(kind) {
 function refreshWeek() {
   return run('week', async signal => {
     const lines = await Promise.all(SYMBOLS.filter(s => s.type === 'stock').map(async sym => {
-      const b = await loadBase(sym, '1d').catch(() => null); if (!b) return null;
-      const s = dailyStats(b, px(sym.s));
-      return `${sym.s} ${sym.name}: ${fmtPrice(s.last, sym.dec)}, week ${fmtPct(s.ret['1 week'], 1)}, month ${fmtPct(s.ret['1 month'], 1)}, normal week ±${((s.range(5)[1] / s.last - 1) * 100).toFixed(1)}%. ${trend(s)}`;
+      if (quotes[sym.s]?.line) return quotes[sym.s].line;                  // worked out when the prices were saved
+      const b = await loadBase(sym, '1d').catch(() => null);
+      return b && weekLine(sym, b, px(sym.s));
     }));
     const r = await AI.week(lines.filter(Boolean).join('\n'), { signal });
     r.at = Date.now();
@@ -410,7 +423,7 @@ function paintHits() {
   const q = find.value.trim().toLowerCase();
   const score = s => { const id = s.s.toLowerCase(), nm = s.name.toLowerCase(); return !q ? 1 : id === q ? 5 : id.startsWith(q) ? 4 : nm.startsWith(q) ? 3 : nm.includes(' ' + q) || (s.also || '').split(' ').some(w => w.startsWith(q)) ? 2 : nm.includes(q) || id.includes(q) ? 1 : 0; };
   const found = SYMBOLS.map(s => [score(s), s]).filter(x => x[0]).sort((a, b) => b[0] - a[0]).map(x => x[1]);
-  fill(hits, found.length ? found.map((s, i) => { const qq = quotes[s.s], c = qq ? (qq.p / qq.pc - 1) * 100 : 0; return h('button', { type: 'button', class: i ? '' : 'on', onclick: () => { dlg.close(); openSymbol(s.s); } }, h('b', { text: s.s }), h('span', { text: s.name }), qq && h('span', { class: 'r' }, fmtPrice(qq.p, s.dec) + ' ', h('span', { class: c >= 0 ? 'up' : 'down', text: fmtPct(c) }))); }) : h('p', { class: 'mute pad', text: `No symbol here matches “${find.value.trim()}”.` }));
+  fill(hits, found.length ? found.map((s, i) => { const qq = quotes[s.s]; return h('button', { type: 'button', class: i ? '' : 'on', onclick: () => { dlg.close(); openSymbol(s.s); } }, h('b', { text: s.s }), h('span', { text: s.name }), qq && h('span', { class: 'r' }, fmtPrice(qq.p, s.dec) + (s.unit || '') + ' ', h('span', { class: qq.p >= qq.pc ? 'up' : 'down', text: fmtMove(s, qq.p, qq.pc) }))); }) : h('p', { class: 'mute pad', text: `No symbol here matches “${find.value.trim()}”.` }));
 }
 
 function keys(e) {
@@ -420,8 +433,8 @@ function keys(e) {
   if (e.key === '/' || /^[a-z]$/i.test(e.key)) { e.preventDefault(); openSearch(e.key === '/' ? '' : e.key.toUpperCase()); return; }
   if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && S.view === 'chart' && !e.target.closest('.side, .menu')) {
     e.preventDefault();
-    const i = SYMBOLS.indexOf(cur()) + (e.key === 'ArrowDown' ? 1 : -1);
-    if (SYMBOLS[i]) openSymbol(SYMBOLS[i].s);
+    const list = SYMBOLS.filter(s => s === cur() || !S.shut.includes(s.group)), i = list.indexOf(cur()) + (e.key === 'ArrowDown' ? 1 : -1);
+    if (list[i]) openSymbol(list[i].s);
   }
 }
 

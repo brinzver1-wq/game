@@ -49,14 +49,15 @@ export function atr(b, n = 14) {
   return out;
 }
 
-/** Volume-weighted average price, restarted whenever the session number changes. */
-export function vwap(b, session) {
+/** Volume-weighted average price, restarted whenever the session number changes. byTime: every bar counts the same. */
+export function vwap(b, session, byTime = false) {
   const out = new Float64Array(b.n).fill(NaN);
   let pv = 0, vol = 0;
   for (let i = 0; i < b.n; i++) {
     if (i === 0 || session[i] !== session[i - 1]) { pv = 0; vol = 0; }
-    pv += (b.h[i] + b.l[i] + b.c[i]) / 3 * b.v[i];
-    vol += b.v[i];
+    const v = byTime ? 1 : b.v[i];
+    pv += (b.h[i] + b.l[i] + b.c[i]) / 3 * v;
+    vol += v;
     if (vol > 0) out[i] = pv / vol;
   }
   return out;
@@ -85,8 +86,9 @@ export function niceStep(raw) {
 /**
  * Volume by price for bars i0..i1. Each bar's volume is spread evenly between its low and high.
  * Rows sit on fixed multiples of `step`, so they stay put while the chart is panned.
+ * byTime: every bar counts the same, which gives the time spent at each price.
  */
-export function volumeProfile(b, i0, i1, step) {
+export function volumeProfile(b, i0, i1, step, byTime = false) {
   let lo = Infinity, hi = -Infinity;
   for (let i = i0; i <= i1; i++) { if (b.l[i] < lo) lo = b.l[i]; if (b.h[i] > hi) hi = b.h[i]; }
   if (!(hi >= lo)) return null;
@@ -95,7 +97,7 @@ export function volumeProfile(b, i0, i1, step) {
   const up = new Float64Array(rows), dn = new Float64Array(rows);
   let total = 0;
   for (let i = i0; i <= i1; i++) {
-    const v = b.v[i];
+    const v = byTime ? 1 : b.v[i];
     if (!(v > 0)) continue;
     total += v;
     const side = b.c[i] >= b.o[i] ? up : dn;

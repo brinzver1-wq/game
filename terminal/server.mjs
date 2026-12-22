@@ -25,7 +25,7 @@ function cached(key, ms, make) {
   return p;
 }
 const AGE = { '5m': 6e4, '1h': 3e5, '1d': 9e5 };
-const series = (s, i, tail) => cached(`${s}|${i}|${tail}`, tail ? 5000 : AGE[i], async () => toCsv(await bars(s, i, tail)));
+const series = (s, i, tail) => cached(`${s}|${i}|${tail}`, tail ? 5000 : AGE[i], async () => toCsv(await bars(s, i, tail), BY_ID.get(s).dec));
 
 // ---- Claude, through the Claude Code command line if it is installed here
 const claude = spawnSync('claude', ['--version'], { stdio: 'ignore', shell: process.platform === 'win32' }).status === 0;

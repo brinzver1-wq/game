@@ -29,6 +29,11 @@ export function fmtVol(v) {
 }
 export const fmtPct = (x, d = 2) => (!isFinite(x) ? '–' : (x > 0 ? '+' : x < 0 ? '−' : '') + Math.abs(x).toFixed(d) + '%');
 
+/** A move from one price to another. A yield moves in basis points, everything else in percent. */
+export const fmtMove = (sym, now, before, d = 2) => (sym.unit !== '%' ? fmtPct((now / before - 1) * 100, d) : fmtPct((now - before) * 100, Math.abs(now - before) < 0.1 ? 1 : 0).replace('%', ' bp'));
+/** A price with its currency sign or unit. */
+export const fmtFull = (sym, p, dec = sym.dec) => (sym.cur || '') + fmtPrice(p, dec) + (sym.unit || '');
+
 /** Canvas needs resolved colours, so read each CSS variable through a probe element. */
 export function readTheme(el = document.body) {
   const probe = document.createElement('span');
@@ -129,8 +134,9 @@ export class Chart {
     for (const n of EMA_SET) this.ema[n] = ema(b.c, n);
     this.rsi = rsi(b.c, 14);
     this.sess = this.intraday ? sessionNumbers(this.sym, b) : null;
-    this.vwap = this.intraday ? vwap(b, this.sess) : null;
-    const F = this.tf === 'D' ? 275 : this.tf === 'W' ? 57 : this.tf === 'M' ? 16 : this.tf === 'Y' ? 4 : 240;
+    this.vwap = this.intraday ? vwap(b, this.sess, this.sym.byTime) : null;
+    this.hasVol = b.v.some(v => v > 0);
+    const F = this.tf === 'D' ? (this.sym.type === 'crypto' ? 400 : 275) : this.tf === 'W' ? 57 : this.tf === 'M' ? 16 : this.tf === 'Y' ? 4 : 240;
     const fut = futureTimes(this.sym, b, this.tf, F);
     this.times = new Float64Array(b.n + F);
     this.times.set(b.t); this.times.set(fut, b.n);
@@ -334,7 +340,7 @@ export class Chart {
         if (i >= L && i <= R + 2) { a = Math.min(a, this.t(h.bear)); b = Math.max(b, this.t(h.bull)); }
       }
     }
-    const m = Math.max(b - a, span * 0.02), top = clamp((this.top || 0) / this.mainH, 0.07, 0.24), bot = this.o.vol ? 0.17 : 0.07;
+    const m = Math.max(b - a, span * 0.02), top = clamp((this.top || 0) / this.mainH, 0.07, 0.24), bot = this.o.vol && this.hasVol ? 0.17 : 0.07;
     const tot = m / (1 - top - bot);
     return { a: a - tot * bot, b: b + tot * top };
   }
@@ -532,10 +538,10 @@ export class Chart {
 
   profile(i0, i1, step) {
     const [src, a, z] = this.profileSource(i0, i1);
-    const key = a + '|' + z + '|' + step + '|' + src.n + '|' + src.v[z];
+    const key = a + '|' + z + '|' + step + '|' + src.n + '|' + src.v[z] + '|' + src.c[z];
     let P = this.vpCache.get(key);
     if (P === undefined) {
-      P = volumeProfile(src, a, z, step);
+      P = volumeProfile(src, a, z, step, this.sym.byTime);
       if (this.vpCache.size > 400) this.vpCache.clear();
       this.vpCache.set(key, P);
     }
@@ -693,7 +699,7 @@ export class Chart {
       g.strokeStyle = color; g.lineWidth = width; g.stroke();
       return on ? [lx, ly] : null;
     };
-    if (this.o.vwap && this.vwap) { g.setLineDash([5, 4]); const p = line(this.vwap, T.vwap, 1.6); g.setLineDash([]); if (p) ends.push({ x: p[0], y: p[1], c: T.vwap, s: 'VWAP' }); }
+    if (this.o.vwap && this.vwap) { g.setLineDash([5, 4]); const p = line(this.vwap, T.vwap, 1.6); g.setLineDash([]); if (p) ends.push({ x: p[0], y: p[1], c: T.vwap, s: this.sym.byTime ? 'TWAP' : 'VWAP' }); }
     for (const n of EMA_SET) {
       if (!this.o.ema[n]) continue;
       const p = line(this.ema[n], T['e' + n], n === 200 ? 2.2 : n === 100 ? 1.8 : 1.5);
@@ -763,7 +769,7 @@ export class Chart {
         g.beginPath(); g.arc(x, y, 4, 0, 7); g.fillStyle = c; g.fill(); g.lineWidth = 2; g.strokeStyle = T.bg; g.stroke();
         if (!roomy) continue;
         this.font(g, 12, 700); g.textAlign = 'left';
-        const pct = (h[key] / P.p0 - 1) * 100, s = fmtPrice(h[key], this.sym.dec > 0 && h[key] >= 100 ? 0 : this.sym.dec) + ' ' + fmtPct(pct, 0);
+        const s = fmtPrice(h[key], this.sym.dec > 0 && h[key] >= 100 ? 0 : Math.min(this.sym.dec, 3)) + (this.sym.unit || '') + ' ' + fmtMove(this.sym, h[key], P.p0, Math.abs(h[key] / P.p0 - 1) < 0.1 ? 1 : 0);
         const yy = Math.max(y, prev + 15); prev = yy;
         const tw = g.measureText(s).width, tx = Math.min(x + 9, this.W - tw - 4);
         g.lineWidth = 4; g.strokeStyle = T.bg; g.strokeText(s, tx, yy); g.fillStyle = T.ink; g.fillText(s, tx, yy);
@@ -826,14 +832,15 @@ export class Chart {
     }
   }
 
-  /** Volume traded at the hovered price, shown beside the profile. */
+  /** Volume traded, or time spent, at the hovered price, shown beside the profile. */
   profileTip(g, c) {
     const S = this.vpShown;
     if (!S || this.tool || this.sel || !(S.left ? c.x < S.w : c.x > this.W - S.w)) return;
     const P = S.P, r = Math.floor(this.price(c.y) / P.step) - P.r0;
     if (r < 0 || r >= P.rows) return;
     const T = this.theme, tot = P.up[r] + P.dn[r];
-    const s = `${fmtVol(tot)} traded at ${fmtPrice((P.r0 + r) * P.step, this.sym.dec)}–${fmtPrice((P.r0 + r + 1) * P.step, this.sym.dec)}  (${(tot / P.total * 100).toFixed(1)}%)`;
+    const at = `${fmtPrice((P.r0 + r) * P.step, this.sym.dec)}–${fmtPrice((P.r0 + r + 1) * P.step, this.sym.dec)}`, part = (tot / P.total * 100).toFixed(1) + '%';
+    const s = this.sym.byTime ? `${part} of the time at ${at}` : `${fmtVol(tot)} traded at ${at}  (${part})`;
     this.font(g, 12, 600);
     const w = g.measureText(s).width + 16, x = S.left ? c.x + 12 : c.x - w - 12, y = clamp(c.y - 30, 4, this.mainH - 26);
     g.fillStyle = T.ink; g.beginPath(); g.roundRect(clamp(x, 4, this.W - w - 4), y, w, 22, 4); g.fill();
@@ -893,7 +900,7 @@ export class Chart {
     g.globalAlpha = 0.16; g.fillStyle = c; g.fillRect(x, y, w, h); g.globalAlpha = 1;
     g.strokeStyle = c; g.lineWidth = 1.5; g.strokeRect(x, y, w, h);
     const bars = Math.round(this.indexOf(m.b.t)) - Math.round(this.indexOf(m.a.t));
-    const s = `${up ? '+' : '−'}${fmtPrice(Math.abs(m.b.p - m.a.p), this.sym.dec)}   ${fmtPct((m.b.p / m.a.p - 1) * 100)}   ${Math.abs(bars)} bars`;
+    const s = `${up ? '+' : '−'}${fmtPrice(Math.abs(m.b.p - m.a.p), this.sym.dec)}   ${fmtMove(this.sym, m.b.p, m.a.p)}   ${Math.abs(bars)} bars`;
     this.font(g, 13, 700);
     const tw = g.measureText(s).width + 18, tx = clamp((A[0] + B[0]) / 2 - tw / 2, 4, this.W - tw - 4), ty = up ? Math.max(4, y - 32) : Math.min(this.mainH - 30, y + h + 8);
     g.fillStyle = c; g.beginPath(); g.roundRect(tx, ty, tw, 26, 4); g.fill();

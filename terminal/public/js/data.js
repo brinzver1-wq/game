@@ -135,10 +135,10 @@ export function futureTimes(sym, b, tf, count) {
   if (!b.n) return out;
   let t = b.t[b.n - 1];
   const T = TIMEFRAMES[tf];
-  const wd = x => new Date(x * 1000).getUTCDay();
+  const wd = x => new Date(x * 1000).getUTCDay(), daily = sym.type === 'crypto';      // crypto trades every day, around the clock
   if (!T.intraday) {
     for (let i = 0; i < count; i++) {
-      if (tf === 'D') { do t += 86400; while (wd(t) === 0 || wd(t) === 6); }
+      if (tf === 'D') { do t += 86400; while (!daily && (wd(t) === 0 || wd(t) === 6)); }
       else if (tf === 'W') t += 604800;
       else { const d = new Date(t * 1000); if (tf === 'M') d.setUTCMonth(d.getUTCMonth() + 1, 1); else d.setUTCFullYear(d.getUTCFullYear() + 1, 0, 2); t = d.getTime() / 1000; }
       out[i] = t;
@@ -149,6 +149,7 @@ export function futureTimes(sym, b, tf, count) {
   const open = fut ? 64800 : (sym.open ?? 34200), close = fut ? 61200 : (sym.close ?? 57600);
   for (let i = 0; i < count; i++) {
     t += T.sec;
+    if (daily) { out[i] = t; continue; }
     for (let guard = 0; guard < 4000; guard++) {
       const w = t + tzOffset(sym.tz, t), s = ((w % 86400) + 86400) % 86400, d = wd(w);
       const ok = fut
