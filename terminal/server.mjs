@@ -1,0 +1,75 @@
+// Local live version: the same page as the published one, fed by Yahoo Finance and the Ljubljana exchange every few seconds.
+// Run `npm start`, then open http://localhost:4600
+
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { spawn, spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { extname, join, normalize, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { SYMBOLS, BY_ID } from './public/js/symbols.js';
+import { bars, toCsv, quotes, news } from './lib/feeds.mjs';
+
+const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), 'public');
+const PORT = +process.env.PORT || 4600, HOST = process.env.HOST || '127.0.0.1';
+const TYPE = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.csv': 'text/csv' };
+
+// ---- small cache, so several charts or tabs share one request
+const cache = new Map();
+function cached(key, ms, make) {
+  const c = cache.get(key);
+  if (c && Date.now() - c.at < ms) return c.p;
+  const p = make();
+  cache.set(key, { at: Date.now(), p });
+  p.catch(() => { if (cache.get(key)?.p === p) c ? cache.set(key, c) : cache.delete(key); });
+  return p;
+}
+const AGE = { '5m': 6e4, '1h': 3e5, '1d': 9e5 };
+
+// ---- Claude, through the Claude Code command line if it is installed here
+const claude = spawnSync('claude', ['--version'], { stdio: 'ignore', shell: process.platform === 'win32' }).status === 0;
+function askClaude(prompt, res) {
+  return new Promise((done, fail) => {
+    const p = spawn('claude', ['-p', '--output-format', 'text', '--allowedTools', 'WebSearch'], { cwd: tmpdir(), shell: process.platform === 'win32' });
+    let out = '', err = '';
+    p.stdout.on('data', d => out += d); p.stderr.on('data', d => err += d);
+    p.on('error', fail); p.on('close', c => (c === 0 ? done(out.trim()) : fail(new Error(err.trim().split('\n')[0] || 'claude stopped'))));
+    res.on('close', () => { if (p.exitCode === null) p.kill(); });     // the reader pressed Stop or left the page
+    p.stdin.end(prompt);
+  });
+}
+async function body(req) { let s = ''; for await (const d of req) { s += d; if (s.length > 2e5) throw new Error('Too long'); } return s; }
+/** Only this page may start Claude: other sites open in the browser must not be able to. */
+const own = req => /^(localhost|127\.0\.0\.1|\[::1\]|192\.168\.[\d.]+|10\.[\d.]+|172\.(1[6-9]|2\d|3[01])\.[\d.]+)(:\d+)?$/.test(req.headers.host || '') && req.headers.origin === `http://${req.headers.host}`;
+
+async function api(url, req, res) {
+  const s = url.searchParams.get('s'), i = url.searchParams.get('i');
+  switch (url.pathname) {
+    case '/api/bars': {
+      if (!BY_ID.has(s) || !AGE[i]) return [400, 'text/plain', 'Unknown series'];
+      const tail = url.searchParams.has('tail');
+      return [200, TYPE['.csv'], await cached(`${s}|${i}|${tail}`, tail ? 5000 : AGE[i], async () => toCsv(await bars(s, i, tail)))];
+    }
+    case '/api/quotes': return [200, TYPE['.json'], await cached('quotes', 5000, async () => JSON.stringify({ at: Date.now(), q: await quotes(SYMBOLS.map(x => x.s)) }))];
+    case '/api/news': return BY_ID.has(s) ? [200, TYPE['.json'], await cached('news|' + s, 3e5, async () => JSON.stringify({ news: await news(s) }))] : [400, 'text/plain', 'Unknown symbol'];
+    case '/api/claude': {
+      if (req.method === 'GET') return [200, TYPE['.json'], JSON.stringify({ ready: claude })];
+      if (!claude || !own(req)) return [403, 'text/plain', 'Not available'];
+      return [200, TYPE['.json'], JSON.stringify({ text: await askClaude(String(JSON.parse(await body(req)).prompt || ''), res) })];
+    }
+  }
+  return [404, 'text/plain', 'Not found'];
+}
+
+createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+  const send = (code, type, data) => { res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }); res.end(data); };
+  try {
+    if (url.pathname.startsWith('/api/')) return send(...await api(url, req, res));
+    const file = normalize(join(ROOT, decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname)));
+    if (!file.startsWith(ROOT + sep)) return send(403, 'text/plain', 'No');
+    send(200, TYPE[extname(file)] || 'application/octet-stream', await readFile(file));
+  } catch (e) {
+    send(e.code === 'ENOENT' ? 404 : 502, 'text/plain', e.code === 'ENOENT' ? 'Not found' : String(e.message));
+  }
+}).listen(PORT, HOST, () => console.log(`Trading terminal: http://${HOST === '127.0.0.1' ? 'localhost' : HOST}:${PORT}\nClaude updates: ${claude ? 'on, through Claude Code on this computer' : 'off (install Claude Code to turn them on)'}`));

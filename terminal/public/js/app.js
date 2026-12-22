@@ -1,0 +1,501 @@
+// The shell: state, watchlist, toolbar, routing, live updates, AI jobs.
+
+import { SYMBOLS, GROUPS, BY_ID } from './symbols.js';
+import { TIMEFRAMES, TF_KEYS, LIVE, loadBase, loadBars, refreshBase, onBars, tzOffset, tradeDay } from './data.js';
+import { EMA_SET, fmtPrice, fmtPct } from './chart.js';
+import { Pane, TF_LABEL } from './panes.js';
+import { Panel, stamp, company } from './panel.js';
+import { renderWeek, tickWeek } from './week.js';
+import { dailyStats, trend, HORIZON } from './stats.js';
+import { h, fill, icon, spark, $ } from './dom.js';
+import { local, keep, load, save, connect } from './store.js';
+import * as AI from './ai.js';
+
+// ---------------------------------------------------------------- state
+
+const BASE = {
+  view: 'chart', tab: 'brief', mob: 'chart', layout: 1, active: 0, tz: 'exchange', rail: false,
+  panes: [{ s: 'NQ', tf: 'D' }, { s: 'NVDA', tf: '1h' }, { s: 'ES', tf: '1h' }, { s: 'GC', tf: '1h' }],
+  opts: { type: 'candles', log: false, ema: { 9: true, 20: true, 100: true, 200: true }, vol: true, vp: 'visible', vwap: false, rsi: false, levels: true, proj: false, magnet: true },
+};
+const saved = local('ui', {});
+const S = { ...BASE, ...saved, opts: { ...BASE.opts, ...saved.opts, ema: { ...BASE.opts.ema, ...saved.opts?.ema } } };
+S.panes = BASE.panes.map((d, i) => { const p = saved.panes?.[i]; return p && BY_ID.has(p.s) && TIMEFRAMES[p.tf] ? { s: p.s, tf: p.tf } : { ...d }; });
+const remember = () => keep('ui', S);
+
+let quotes = {}, facts = {}, asOf = 0, cut = false, week, panes = [];     // cut: the live feed does not answer
+const notes = new Map(), wires = new Map(), wiredAt = new Map(), jobs = new Map(), messages = new Map();
+const narrow = matchMedia('(max-width: 859px)'), mid = matchMedia('(max-width: 1179px)');
+
+const act = () => panes[Math.min(S.active, panes.length - 1)];
+const cur = () => BY_ID.get(S.panes[Math.min(S.active, panes.length - 1)]?.s || 'NQ');
+const local_tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const tzOf = sym => (S.tz === 'local' ? local_tz : sym.tz);
+
+// ---------------------------------------------------------------- notes and quotes
+
+async function getJson(url) { const r = await fetch(url).catch(() => null); return r && r.ok ? r.json().catch(() => null) : null; }
+const ms = x => (typeof x === 'number' ? x : Date.parse(x) || 0);
+const newer = (a, b) => (a && (!b || ms(a.at) > ms(b.at)) ? a : b);
+
+function note(s) {
+  if (!notes.has(s)) {
+    notes.set(s, undefined);
+    getJson(`data/notes/${s}.json`).then(n => {
+      for (const k of ['brief', 'proj']) if (n?.[k]) n[k].at = ms(n[k].at);
+      notes.set(s, n);
+      applySaved(s);
+      noteChanged(s);
+    });
+  }
+  return notes.get(s);
+}
+function applySaved(s) {
+  const n = notes.get(s) || {}, brief = newer(load('brief.' + s), n.brief), proj = newer(load('proj.' + s), n.proj);
+  if (brief || proj) notes.set(s, { ...n, brief, proj });
+}
+function noteChanged(s) {
+  for (const p of panes) if (p.sym?.s === s) p.chart.setProjection(projection(s));
+  if (cur().s === s) drawPanel();
+}
+function projection(s) {
+  const P = note(s)?.proj; if (!P) return null;
+  const t0 = Math.floor(P.at / 864e5) * 86400;
+  return { t0, p0: P.px, h: Object.entries(HORIZON).map(([k, H]) => ({ t: t0 + H.cal * 86400, label: H.label, bear: P[k].bear, base: P[k].base, bull: P[k].bull })) };
+}
+const px = s => quotes[s]?.p;
+/** The price before the open or after the close, when there is one. */
+function outside(s) {
+  const q = quotes[s], sym = BY_ID.get(s); if (!q?.x) return null;
+  const now = asOf / 1000, pre = (now + tzOffset(sym.tz, now)) % 86400 < sym.open;
+  return { p: q.x, c: (q.x / q.p - 1) * 100, name: pre ? 'Pre-market' : 'After hours', short: pre ? 'Pre' : 'After' };
+}
+const pickOf = s => { const i = week?.picks.findIndex(p => p.s === s) ?? -1; return i < 0 ? null : { ...week.picks[i], n: i + 1 }; };
+
+// ---------------------------------------------------------------- page skeleton
+
+const el = {};
+function build() {
+  const tab = (k, label, fn) => h('button', { type: 'button', data: { k }, onclick: fn }, label);
+  el.price = h('b', { class: 'px' }); el.chg = h('span', { class: 'chg' }); el.when = h('span', { class: 'mute when' }); el.ext = h('span', { class: 'ext' });
+  el.symBtn = h('button', { class: 'sym', type: 'button', id: 'symbol', title: 'Change symbol (just start typing)', onclick: () => openSearch() }, el.symS = h('b'), el.symN = h('span'), icon('down'));
+  el.views = h('nav', { class: 'seg views', 'aria-label': 'View' }, tab('chart', 'Chart', () => setView('chart')), tab('week', 'This week', () => setView('week')));
+  el.listBtn = h('button', { class: 'sq list-btn', type: 'button', title: 'Symbols', 'aria-label': 'Symbols', onclick: () => document.body.classList.toggle('list-open') }, icon('list'));
+  el.top = h('header', { class: 'top' }, el.listBtn, el.symBtn, h('div', { class: 'quote' }, el.price, el.chg, el.ext, el.when), el.layouts = h('div', { class: 'layouts', role: 'group', 'aria-label': 'Charts on screen' }, [[1, 'one', 'One chart'], [2, 'two', 'Two charts'], [4, 'four', 'Four charts']].map(([n, ic, t]) => h('button', { type: 'button', class: 'sq', data: { n }, title: t, 'aria-label': t, onclick: () => setLayout(n) }, icon(ic)))), el.views);
+
+  el.tfs = h('div', { class: 'tfs', role: 'group', 'aria-label': 'Timeframe' }, TF_KEYS.map((k, i) => h('button', { type: 'button', data: { k }, title: `${TIMEFRAMES[k].name} (key ${i + 1})`, onclick: () => setTf(k) }, TF_LABEL[k])));
+  const drop = (id, label, make) => h('button', { type: 'button', id, class: 'drop', 'aria-haspopup': 'dialog', onclick: e => openMenu(e.currentTarget, label, make) }, label, icon('down'));
+  el.projBtn = h('button', { type: 'button', id: 'proj-btn', title: 'Bear, base and bull paths for 1, 6 and 12 months', onclick: toggleProj }, 'Projection');
+  el.drawBtn = h('button', { type: 'button', id: 'draw-btn', title: 'Drawing tools', onclick: () => { S.rail = !S.rail; remember(); paintBar(); } }, icon('pencil'), 'Draw');
+  el.bar = h('div', { class: 'bar' }, el.tfs, h('div', { class: 'tools' }, drop('ema-btn', 'Averages', emaMenu), drop('vp-btn', 'Profile', vpMenu), el.projBtn, el.drawBtn, drop('more-btn', 'More', moreMenu)));
+
+  const TOOLS = [['line', 'Trend line'], ['ray', 'Ray'], ['hline', 'Horizontal line'], ['rect', 'Box'], ['fib', 'Fibonacci retracement'], ['vpr', 'Volume profile of a range'], ['pos', 'Trade plan: entry, target, stop'], ['measure', 'Measure (or hold Shift and drag)']];
+  const act1 = (ic, t, fn, id) => h('button', { type: 'button', class: 'sq', id, title: t, 'aria-label': t, onclick: fn }, icon(ic));
+  el.rail = h('div', { class: 'rail', role: 'toolbar', 'aria-label': 'Drawing tools' }, act1('cursor', 'Select and move', () => pickTool(null), 'tool-none'), TOOLS.map(([k, t]) => act1(k, t, () => pickTool(k), 'tool-' + k)), h('hr'),
+    el.magnet = act1('magnet', 'Snap to open, high, low, close', () => setOpt({ magnet: !S.opts.magnet }), 'magnet'), act1('undo', 'Undo (Ctrl Z)', () => act().chart.undo()), act1('redo', 'Redo (Ctrl Shift Z)', () => act().chart.redo()), act1('trash', 'Delete all drawings on this symbol', () => act().chart.clearDrawings()));
+  el.sel = h('div', { class: 'sel', role: 'toolbar', 'aria-label': 'Selected drawing', hidden: true }, ['draw', 'e20', 'up', 'down', 'ink'].map(c => h('button', { type: 'button', class: 'sw', title: 'Colour', 'aria-label': 'Colour ' + c, style: { '--c': `var(--${c})` }, onclick: () => act().chart.recolor(c) })), h('button', { type: 'button', class: 'sq', title: 'Delete (Del)', 'aria-label': 'Delete drawing', onclick: () => act().chart.removeSelected() }, icon('trash')));
+  el.charts = h('div', { class: 'charts' });
+  el.stage = h('main', { class: 'center' }, el.bar, h('div', { class: 'work' }, el.rail, el.charts, el.sel));
+
+  el.list = h('nav', { class: 'list', 'aria-label': 'Symbols' });
+  el.scrim = h('div', { class: 'scrim', onclick: () => document.body.classList.remove('list-open') });
+  el.side = h('aside', { class: 'side', 'aria-label': 'Briefing and projections' });
+  el.week = h('main', { class: 'weekview', tabindex: '-1' });
+  const mob = [['chart', 'Chart'], ['brief', 'Briefing'], ['proj', 'Projections'], ['week', 'This week'], ['list', 'Symbols']];
+  el.mob = h('nav', { class: 'mob', 'aria-label': 'Sections' }, mob.map(([k, l]) => tab(k, l, () => setMob(k))));
+  fill(document.body, el.top, h('div', { class: 'app' }, el.list, el.stage, el.side, el.week, el.scrim), el.mob);
+  buildList();
+  buildSearch();
+}
+
+// ---------------------------------------------------------------- watchlist
+
+const rows = new Map();
+function buildList() {
+  fill(el.list, GROUPS.map(g => h('section', null, h('h2', { text: g }), SYMBOLS.filter(s => s.group === g).map(s => {
+    const r = { p: h('b'), c: h('span'), k: h('span', { class: 'k' }) };
+    r.el = h('button', { type: 'button', class: 'row', data: { s: s.s }, onclick: () => openSymbol(s.s), onpointerenter: () => prefetch(s) }, h('span', { class: 'id' }, h('b', { text: s.s }), h('span', { text: s.short || s.name })), r.k, h('span', { class: 'v' }, r.p, r.c));
+    rows.set(s.s, r);
+    return r.el;
+  }))), el.fresh = h('p', { class: 'mute fresh' }));
+}
+function prefetch(sym) { if (!LIVE) loadBars(sym, act()?.tf || 'D').catch(() => {}); note(sym.s); }
+function paintList() {
+  for (const [s, r] of rows) {
+    const q = quotes[s], sym = BY_ID.get(s);
+    if (q) {
+      const c = (q.p / q.pc - 1) * 100, t = fmtPrice(q.p, sym.dec);
+      if (r.p.textContent !== t) { r.p.textContent = t; r.c.textContent = fmtPct(c); r.c.className = c >= 0 ? 'up' : 'down'; }
+      const x = outside(s), key = x ? x.p : q.spark;
+      if (r.sp !== key) { r.sp = key; fill(r.k, x ? [h('small', { class: 'mute', text: x.short }), h('span', { class: x.c >= 0 ? 'up' : 'down', text: fmtPct(x.c) })] : spark(q.spark, 46, 22, c >= 0)); r.k.classList.toggle('ext', !!x); }
+    } else r.p.textContent = '–';
+    const on = s === cur().s;
+    r.el.classList.toggle('on', on); r.el.setAttribute('aria-current', on);
+  }
+  el.fresh.textContent = !asOf ? '' : !LIVE ? `Prices as of ${stamp(asOf)}. They do not move while the page is open.` : cut ? `The price feed does not answer. Prices as of ${stamp(asOf)}.` : `Live. Updated ${new Date(asOf).toLocaleTimeString('en-GB')}.`;
+}
+
+function paintTop() {
+  const sym = cur(), q = quotes[sym.s];
+  el.symS.textContent = sym.s; el.symN.textContent = sym.name;
+  if (q) {
+    const d = q.p - q.pc, c = d / q.pc * 100;
+    el.price.textContent = money2(sym, q.p);
+    el.chg.textContent = `${d > 0 ? '+' : ''}${fmtPrice(d, sym.dec)} (${fmtPct(c)})`;
+    el.chg.className = 'chg ' + (d >= 0 ? 'up' : 'down');
+    // Yahoo passes futures on about ten minutes late, and a closed market has an old last price.
+    el.when.textContent = LIVE && !cut && asOf - q.t * 1000 < 180000 ? 'Live' : 'at ' + stamp(q.t * 1000);
+  } else { el.price.textContent = '–'; el.chg.textContent = ''; el.when.textContent = ''; }
+  const x = outside(sym.s);
+  fill(el.ext, x && [h('span', { class: 'mute', text: x.name + ' ' }), h('b', { text: fmtPrice(x.p, sym.dec) }), ' ', h('span', { class: x.c >= 0 ? 'up' : 'down', text: fmtPct(x.c) })]);
+  document.title = q && LIVE ? `${sym.s} ${fmtPrice(q.p, sym.dec)}` : 'Trading terminal';
+}
+const money2 = (sym, p) => sym.cur + fmtPrice(p, sym.dec);
+
+// ---------------------------------------------------------------- toolbar
+
+function paintBar() {
+  const p = S.panes[Math.min(S.active, panes.length - 1)] || S.panes[0];
+  for (const b of el.tfs.children) { const on = b.dataset.k === p.tf; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
+  for (const b of el.layouts.children) { const on = +b.dataset.n === panes.length; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
+  for (const b of el.views.children) b.setAttribute('aria-current', b.dataset.k === S.view);
+  for (const b of el.mob.children) b.setAttribute('aria-current', b.dataset.k === S.mob);
+  el.projBtn.classList.toggle('on', S.opts.proj); el.projBtn.setAttribute('aria-pressed', S.opts.proj);
+  el.drawBtn.classList.toggle('on', S.rail); el.drawBtn.setAttribute('aria-pressed', S.rail);
+  el.magnet.classList.toggle('on', S.opts.magnet); el.magnet.setAttribute('aria-pressed', S.opts.magnet);
+  document.body.classList.toggle('rail-open', S.rail);
+  document.body.dataset.view = S.view; document.body.dataset.mob = S.mob;
+}
+function pickTool(k) {
+  for (const p of panes) p.chart.setTool(k);
+  for (const b of el.rail.querySelectorAll('[id^=tool-]')) b.classList.toggle('on', b.id === 'tool-' + (k || 'none'));
+}
+function setOpt(o) { Object.assign(S.opts, o); for (const p of panes) p.chart.setOptions(S.opts); for (const p of panes) p.paintLegend(); remember(); paintBar(); }
+
+let menuEl = null;
+function openMenu(btn, label, make) {
+  menuEl?.remove();
+  const m = menuEl = h('div', { class: 'menu', popover: 'auto', role: 'dialog', 'aria-label': label }, make());
+  document.body.append(m);
+  m.addEventListener('toggle', e => { if (e.newState === 'closed') { m.remove(); btn.setAttribute('aria-expanded', 'false'); btn.focus({ preventScroll: true }); } });
+  m.showPopover();
+  btn.setAttribute('aria-expanded', 'true');
+  const r = btn.getBoundingClientRect(), w = m.offsetWidth;
+  m.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+  m.style.top = r.bottom + 6 + 'px';
+  m.style.maxHeight = innerHeight - r.bottom - 16 + 'px';
+}
+const check = (id, label, on, fn, cls) => h('label', { class: 'opt', for: id }, h('input', { type: 'checkbox', id, checked: on, onchange: e => fn(e.target.checked) }), cls && h('i', { class: 'line ' + cls }), h('span', { text: label }));
+const radio = (name, items, val, fn) => items.map(([v, label, note]) => h('label', { class: 'opt', for: `${name}-${v}` }, h('input', { type: 'radio', name, id: `${name}-${v}`, value: v, checked: v === val, onchange: () => fn(v) }), h('span', null, label, note && h('small', { class: 'mute', text: note }))));
+const emaMenu = () => EMA_SET.map(n => check('ema-' + n, `EMA ${n}`, S.opts.ema[n], v => setOpt({ ema: { ...S.opts.ema, [n]: v } }), 'e' + n));
+const vpMenu = () => radio('vp', [['visible', 'What is on screen', 'Recalculated as you pan and zoom'], ['session', 'Each trading day', 'On 5m to 1h charts'], ['off', 'Off']], S.opts.vp, v => setOpt({ vp: v }));
+const moreMenu = () => [
+  h('h3', { text: 'Bars' }), radio('type', [['candles', 'Candles'], ['heikin', 'Heikin Ashi'], ['line', 'Line']], S.opts.type, v => setOpt({ type: v })),
+  h('h3', { text: 'Show' }), check('o-vol', 'Volume', S.opts.vol, v => setOpt({ vol: v })), check('o-lev', 'Key levels', S.opts.levels, v => setOpt({ levels: v })), check('o-vwap', 'VWAP (intraday)', S.opts.vwap, v => setOpt({ vwap: v }), 'vwap'), check('o-rsi', 'RSI 14', S.opts.rsi, v => setOpt({ rsi: v })), check('o-log', 'Log scale', S.opts.log, v => setOpt({ log: v })),
+  h('h3', { text: 'Clock' }), radio('tz', [['exchange', 'Exchange time'], ['local', 'My time']], S.tz, v => { S.tz = v; remember(); for (const p of panes) if (p.sym) p.chart.setTimezone(tzOf(p.sym)); }),
+  h('h3', { text: 'Keys' }), h('dl', { class: 'keys' }, [['Letters', 'find a symbol'], ['1 to 9', 'timeframe'], ['Up, down', 'next symbol'], ['Left, right', 'read bars'], ['Plus, minus', 'zoom'], ['Home', 'reset view'], ['Shift drag', 'measure']].map(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })])),
+];
+
+// ---------------------------------------------------------------- panes
+
+const hooks = {
+  activate: p => { const i = panes.indexOf(p); if (i !== S.active) { S.active = i; remember(); paintActive(); } },
+  search: p => { hooks.activate(p); openSearch(); },
+  toggleEma: n => setOpt({ ema: { ...S.opts.ema, [n]: !S.opts.ema[n] } }),
+  hover: (p, t) => { for (const q of panes) if (q !== p && q.chart.ghost !== t) { q.chart.ghost = t; q.chart.touch(2); } },
+  draw: (s, d) => { save('draw.' + s, d); for (const q of panes) if (q.sym?.s === s && q.chart.draws !== d) q.chart.setDrawings(d); },
+  drawings: s => load('draw.' + s) || [],
+  projection,
+  levels: s => { const p = pickOf(s); return p?.above && p.below ? [{ p: p.above, label: 'This week, above' }, { p: p.below, label: 'This week, below' }] : []; },
+  tz: tzOf,
+  now: () => (LIVE ? Date.now() : asOf) / 1000,
+  timeframe: k => setTf(k),
+  select: (p, d) => { el.sel.hidden = !d; },
+  toolDone: () => pickTool(null),
+  shown: p => { if (p === act()) drawPanel(); if (LIVE) refreshBase(p.sym, TIMEFRAMES[p.tf].base); },
+};
+
+function setLayout(n, quiet) {
+  n = narrow.matches ? 1 : mid.matches ? Math.min(n, 2) : n;
+  while (panes.length > n) panes.pop().destroy();
+  while (panes.length < n) {
+    const p = new Pane(hooks, S.opts), i = panes.length;
+    panes.push(p); el.charts.append(p.el);
+    p.show(BY_ID.get(S.panes[i].s), S.panes[i].tf);
+  }
+  el.charts.dataset.n = n;
+  if (!quiet) { S.layout = n; if (S.active >= n) S.active = 0; remember(); }
+  paintActive();
+}
+function paintActive() {
+  panes.forEach((p, i) => p.el.classList.toggle('active', panes.length > 1 && i === S.active));
+  paintBar(); paintTop(); paintList(); drawPanel(); route();
+}
+
+function openSymbol(s) {
+  const sym = BY_ID.get(s); if (!sym) return;
+  const P = S.panes[S.active];
+  P.s = s; remember();
+  document.body.classList.remove('list-open');
+  if (S.view !== 'chart') { S.view = 'chart'; S.mob = 'chart'; }
+  if (S.mob === 'list') S.mob = 'chart';
+  el.sel.hidden = true;
+  act().show(sym, P.tf);
+  paintActive();
+  rows.get(s).el.scrollIntoView({ block: 'nearest' });
+}
+function setTf(k) {
+  const P = S.panes[S.active]; P.tf = k; remember();
+  if (S.opts.proj && !['D', 'W', 'M'].includes(k)) setOpt({ proj: false });
+  act().show(BY_ID.get(P.s), k);
+  paintBar();
+}
+function toggleProj() {
+  const on = !S.opts.proj;
+  setOpt({ proj: on });
+  if (on && !['D', 'W', 'M'].includes(S.panes[S.active].tf)) { S.panes[S.active].tf = 'D'; remember(); act().show(cur(), 'D'); paintBar(); }
+  for (const p of panes) p.chart.home();
+  if (on && narrow.matches) setMob('chart');
+  drawPanel();
+}
+
+// ---------------------------------------------------------------- views and routing
+
+function setView(v) { S.view = v; S.mob = v === 'week' ? 'week' : 'chart'; remember(); paintBar(); route(); if (v === 'week') drawWeek(); }
+function setMob(k) {
+  document.body.classList.remove('list-open');
+  if (k === 'week') return setView('week');
+  S.view = 'chart'; S.mob = k; remember();
+  if (k === 'brief' || k === 'proj') S.tab = k;
+  paintBar(); drawPanel(); route();
+}
+let routed = '';
+function route() {
+  const want = S.view === 'week' ? '#week' : '#' + cur().s;
+  if (want === location.hash) return;
+  routed = want;
+  try { history.replaceState(null, '', want); } catch { /* not allowed in this frame */ }
+}
+function fromHash() {
+  const k = decodeURIComponent(location.hash.slice(1));
+  if (k === routed.slice(1) && routed) return false;
+  if (k === 'week') { S.view = 'week'; S.mob = 'week'; return true; }
+  if (BY_ID.has(k.toUpperCase())) { S.view = 'chart'; S.mob = 'chart'; S.panes[S.active].s = k.toUpperCase(); return true; }
+  return false;
+}
+
+// ---------------------------------------------------------------- panel and week
+
+let panel;
+const jobKey = kind => `${cur().s}|${kind}`;
+function makePanel() {
+  panel = new Panel(el.side, {
+    tab: k => { S.tab = k; if (narrow.matches && (k === 'brief' || k === 'proj')) S.mob = k; remember(); paintBar(); drawPanel(); },
+    ai: () => AI.canSearch(),
+    job: kind => jobs.get(jobKey(kind)),
+    message: kind => messages.get(jobKey(kind)),
+    refresh: refreshNote, ask: askClaude,
+    projOn: () => S.opts.proj, toggleProj,
+    openWeek: () => setView('week'),
+  });
+}
+/** The reader has text selected in the panel: do not redraw it now. */
+const reading = () => { const s = document.getSelection(); return !!s && !s.isCollapsed && el.side.contains(s.anchorNode); };
+/** Live headlines, asked for again after five minutes. */
+function wire(sym) {
+  if (!LIVE || Date.now() - (wiredAt.get(sym.s) || 0) < 3e5) return;
+  wiredAt.set(sym.s, Date.now());
+  getJson('api/news?s=' + sym.s).then(r => {
+    if (!r?.news?.length || wires.get(sym.s)?.[0]?.url === r.news[0].url) return;
+    wires.set(sym.s, r.news);
+    if (cur() === sym && S.tab === 'brief' && !reading()) drawPanel();
+  });
+}
+let panelSeq = 0;
+async function drawPanel() {
+  const seq = ++panelSeq, sym = cur(), p = act();
+  const d = { sym, note: note(sym.s), px: px(sym.s), facts: facts[sym.s], daily: null, live: wires.get(sym.s), pick: pickOf(sym.s) };
+  wire(sym);
+  if (S.tab === 'stats') {
+    [d.daily, d.five] = await Promise.all([loadBase(sym, '1d').catch(() => null), loadBase(sym, '5m').catch(() => null)]);
+    d.tf = p?.tf; d.bars = p?.sym === sym ? p.chart.bars : null;
+    if (seq !== panelSeq) return;
+    d.px = d.px || d.daily?.c[d.daily.n - 1];
+  }
+  if (!d.px) { const b = await loadBase(sym, '1d').catch(() => null); if (seq !== panelSeq) return; d.px = b ? b.c[b.n - 1] : note(sym.s)?.proj?.px; }
+  panel.render(d, S.tab);
+}
+
+function drawWeek() {
+  renderWeek(el.week, {
+    week, quotes, outside, ai: AI.canSearch(), busy: jobs.has('week'), message: messages.get('week'),
+    open: openSymbol, refresh: refreshWeek, stop: () => jobs.get('week')?.stop(),
+  });
+}
+function setWeek(w) {
+  if (!w) return;
+  w.at = ms(w.at);
+  if (!week || w.at > week.at) { week = w; if (S.view === 'week') drawWeek(); }
+}
+
+// ---------------------------------------------------------------- Claude
+
+async function factText(sym) {
+  const b = await loadBase(sym, '1d'), s = dailyStats(b, px(sym.s)), f = x => fmtPrice(x, sym.dec), r = k => { const [a, z] = s.range(HORIZON[k].days); return `${f(a)} to ${f(z)}`; };
+  const x = outside(sym.s), co = company(sym, facts[sym.s], s.last);
+  return `Last price: ${sym.cur}${f(s.last)} (${stamp(asOf || Date.now())})${x ? `. ${x.name}: ${f(x.p)} (${fmtPct(x.c)})` : ''}
+Performance: ${Object.entries(s.ret).filter(([, v]) => v === v).map(([k, v]) => `${k} ${fmtPct(v, 1)}`).join(', ')}
+52-week range: ${f(s.lo)} to ${f(s.hi)}
+Daily averages: ${[9, 20, 100, 200].map(k => `EMA${k} ${f(s.ema[k])}`).join(', ')}. ${trend(s)}
+Realised volatility: ${(s.vol * 100).toFixed(0)}% a year. One-standard-deviation range: ${r('m1')} in one month, ${r('m6')} in six months, ${r('y1')} in a year.${co.length ? `\nFrom the filings: ${co.map(c => `${c[0]} ${c[1]}${c[2] ? ` (${c[2]})` : ''}`).join(', ')}.` : ''}`;
+}
+async function run(key, work, paint) {
+  if (jobs.has(key)) return;
+  const ctl = new AbortController();
+  jobs.set(key, { stop: () => ctl.abort() }); messages.delete(key); paint();
+  try { await work(ctl.signal); } catch (e) { const t = AI.explain(e); if (t) messages.set(key, t); }
+  jobs.delete(key); paint();
+}
+function refreshNote(kind) {
+  const sym = cur();
+  return run(`${sym.s}|${kind}`, async signal => {
+    const f = await factText(sym);
+    const r = kind === 'brief' ? await AI.brief(sym, f, note(sym.s)?.brief, { signal }) : await AI.projections(sym, f, px(sym.s), { signal });
+    r.at = Date.now();
+    save(`${kind}.${sym.s}`, r);
+    applySaved(sym.s); noteChanged(sym.s);
+  }, () => { if (cur() === sym) drawPanel(); });
+}
+function refreshWeek() {
+  return run('week', async signal => {
+    const lines = await Promise.all(SYMBOLS.filter(s => s.type === 'stock').map(async sym => {
+      const b = await loadBase(sym, '1d').catch(() => null); if (!b) return null;
+      const s = dailyStats(b, px(sym.s));
+      return `${sym.s} ${sym.name}: ${fmtPrice(s.last, sym.dec)}, week ${fmtPct(s.ret['1 week'], 1)}, month ${fmtPct(s.ret['1 month'], 1)}, normal week ±${((s.range(5)[1] / s.last - 1) * 100).toFixed(1)}%. ${trend(s)}`;
+    }));
+    const r = await AI.week(lines.filter(Boolean).join('\n'), { signal });
+    r.at = Date.now();
+    save('week', r); setWeek(r);
+  }, () => { if (S.view === 'week') drawWeek(); });
+}
+async function askClaude(q) {
+  const sym = cur(), ctl = new AbortController(), a = { q, text: '', stop: () => ctl.abort() };
+  panel.asked.set(sym.s, a); drawPanel();
+  try {
+    const f = await factText(sym), n = note(sym.s);
+    const r = await AI.ask(sym, f, { briefing: n?.brief && { bottom: n.brief.bottom, news: n.brief.news.map(x => [x.d, x.h]) }, projections: n?.proj }, q, { signal: ctl.signal, onText: ({ text }) => { a.text = text; if (panel.answerEl?.isConnected && cur() === sym) panel.answerEl.textContent = text; } });
+    a.text = r.text; a.sources = r.sources;
+  } catch (e) { a.text = a.text || AI.explain(e) || 'Stopped.'; }
+  a.stop = null;
+  if (cur() === sym) drawPanel();
+}
+
+// ---------------------------------------------------------------- search
+
+let dlg, find, hits;
+function buildSearch() {
+  find = h('input', { type: 'text', id: 'find', name: 'find', placeholder: 'Symbol or company', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', 'aria-label': 'Symbol or company', oninput: () => paintHits() });
+  hits = h('div', { class: 'hits' });
+  dlg = h('dialog', { class: 'search', 'aria-label': 'Find a symbol', onclick: e => { if (e.target === dlg) dlg.close(); } }, h('form', { method: 'dialog', onsubmit: e => { e.preventDefault(); hits.querySelector('button.on, button')?.click(); } }, icon('search'), find, h('button', { type: 'button', class: 'sq', 'aria-label': 'Close', onclick: () => dlg.close() }, icon('close'))), hits);
+  find.addEventListener('keydown', e => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const all = [...hits.children], i = all.findIndex(b => b.classList.contains('on')), j = Math.max(0, Math.min(all.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)));
+    all[i]?.classList.remove('on'); all[j]?.classList.add('on'); all[j]?.scrollIntoView({ block: 'nearest' });
+  });
+  document.body.append(dlg);
+}
+function openSearch(first = '') { find.value = first; paintHits(); if (!dlg.open) dlg.showModal(); find.focus(); }
+function paintHits() {
+  const q = find.value.trim().toLowerCase();
+  const score = s => { const id = s.s.toLowerCase(), nm = s.name.toLowerCase(); return !q ? 1 : id === q ? 5 : id.startsWith(q) ? 4 : nm.startsWith(q) ? 3 : nm.includes(' ' + q) || (s.also || '').split(' ').some(w => w.startsWith(q)) ? 2 : nm.includes(q) || id.includes(q) ? 1 : 0; };
+  const found = SYMBOLS.map(s => [score(s), s]).filter(x => x[0]).sort((a, b) => b[0] - a[0]).map(x => x[1]);
+  fill(hits, found.length ? found.map((s, i) => { const qq = quotes[s.s], c = qq ? (qq.p / qq.pc - 1) * 100 : 0; return h('button', { type: 'button', class: i ? '' : 'on', onclick: () => { dlg.close(); openSymbol(s.s); } }, h('b', { text: s.s }), h('span', { text: s.name }), qq && h('span', { class: 'r' }, fmtPrice(qq.p, s.dec) + ' ', h('span', { class: c >= 0 ? 'up' : 'down', text: fmtPct(c) }))); }) : h('p', { class: 'mute pad', text: `No symbol here matches “${find.value.trim()}”.` }));
+}
+
+function keys(e) {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || dlg.open || document.querySelector('.menu')) return;
+  if (S.view === 'chart' && /^[1-9]$/.test(e.key)) { setTf(TF_KEYS[+e.key - 1]); return; }
+  if (e.key === '/' || /^[a-z]$/i.test(e.key)) { e.preventDefault(); openSearch(e.key === '/' ? '' : e.key.toUpperCase()); return; }
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && S.view === 'chart' && !e.target.closest('.side, .menu')) {
+    e.preventDefault();
+    const i = SYMBOLS.indexOf(cur()) + (e.key === 'ArrowDown' ? 1 : -1);
+    if (SYMBOLS[i]) openSymbol(SYMBOLS[i].s);
+  }
+}
+
+// ---------------------------------------------------------------- start
+
+async function loadQuotes() {
+  let r = await getJson(LIVE ? 'api/quotes' : 'data/manifest.json');
+  cut = LIVE && !r;
+  if (cut && !asOf) r = await getJson('data/manifest.json');          // no connection from the start: show the stored prices
+  if (!r) { paintList(); paintTop(); return; }
+  for (const [s, q] of Object.entries(r.q)) if (quotes[s]?.t > q.t) { q.p = quotes[s].p; q.t = quotes[s].t; }
+  quotes = r.q; asOf = ms(r.at); paintList(); paintTop();
+}
+/** Quotes and bars are separate requests, and the bars are asked for last. Their price wins, so header, list and chart agree. */
+async function freshen(s, base) {
+  const sym = BY_ID.get(s), b = await loadBase(sym, base).catch(() => null), q = quotes[s], i = b ? b.n - 1 : -1;
+  if (i < 0 || !q || b.c[i] === q.p || sym.isin) return;                 // Ljubljana: both are built from the same trades
+  if (sym.type === 'stock' && (q.t + tzOffset(sym.tz, q.t)) % 86400 >= sym.close && b.t[i] < q.t) return;     // the official close stands
+  if (base === '1d' ? b.t[i] / 86400 !== tradeDay(sym, q.t) : b.t[i] + TIMEFRAMES[base].sec <= q.t) return;   // an older bar
+  q.p = b.c[i]; if (base !== '1d') q.t = Math.max(q.t, b.t[i]);
+  paintList(); if (cur().s === s) paintTop();
+}
+let minute = 0;
+async function poll() {
+  if (document.hidden) return;
+  await loadQuotes();
+  if (S.view === 'week') tickWeek(el.week, { week, quotes, outside });
+  else if (S.tab === 'brief') wire(cur());
+  else if (!reading()) drawPanel();
+  pull();
+}
+function pull() {
+  // The bars on screen every time. Once a minute also the finer ones behind the volume profile and the daily ones behind the levels.
+  const all = Date.now() - minute > 60000, seen = new Set(); if (all) minute = Date.now();
+  for (const p of panes) if (p.sym) for (const base of new Set([TIMEFRAMES[p.tf].base, ...(all ? ['5m', '1h', '1d'] : [])])) {
+    const k = p.sym.s + base; if (!seen.has(k)) { seen.add(k); refreshBase(p.sym, base); }
+  }
+}
+
+function start(kept) {
+  build(); makePanel();
+  fromHash();
+  setLayout(S.layout, true);
+  paintBar();
+  const levels = () => { for (const p of panes) if (p.sym) p.enrich(p.sym, p.tf, p.token); };
+  loadQuotes().then(() => { drawPanel(); levels(); if (S.view === 'week') drawWeek(); if (LIVE) pull(); });
+  getJson('data/facts.json').then(f => { if (f) { facts = f; if (S.tab === 'stats') drawPanel(); } });
+  if (S.view === 'week') drawWeek();
+  setWeek(load('week'));
+  getJson('data/notes/week.json').then(w => { if (w) setWeek(w); else if (!week) week = null; if (S.view === 'week') drawWeek(); drawPanel(); levels(); });
+  onBars((s, base) => { freshen(s, base); for (const p of panes) if (p.sym?.s === s) p.update(base); });
+  if (LIVE) { setInterval(poll, 10000); document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); }); }
+
+  addEventListener('hashchange', () => { if (fromHash()) { remember(); const P = S.panes[S.active]; act().show(BY_ID.get(P.s), P.tf); paintActive(); if (S.view === 'week') drawWeek(); } });
+  addEventListener('keydown', keys);
+  const theme = () => requestAnimationFrame(() => { for (const p of panes) p.chart.setTheme(); });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', theme);
+  new MutationObserver(theme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class', 'style'] });
+  document.fonts?.ready.then(theme);
+  const fit = () => { setLayout(S.layout, true); };
+  narrow.addEventListener('change', fit); mid.addEventListener('change', fit);
+
+  // A newly published version reloads every open page: a half-typed question comes back.
+  for (const [s, q] of kept?.typed || []) panel.typed.set(s, q);
+  window.claude?.hot?.snapshot?.(() => ({ typed: [...panel.typed] }));
+
+  AI.ready().then(ok => { if (ok) { drawPanel(); if (S.view === 'week') drawWeek(); } });
+  connect((id, v) => {
+    const [kind, s] = id.split('.');
+    if (kind === 'week') setWeek(v);
+    else if (kind === 'draw') { for (const p of panes) if (p.sym?.s === s) p.chart.setDrawings(v); }
+    else if (kind === 'brief' || kind === 'proj') { if (notes.has(s)) { applySaved(s); noteChanged(s); } }
+  });
+}
+let started = false;
+const boot = kept => { if (!started) { started = true; start(kept); } };
+if (window.claude?.hot?.ready) { window.claude.hot.ready(boot); setTimeout(boot, 1500); } else boot(window.claude?.hot?.data);

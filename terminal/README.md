@@ -1,0 +1,65 @@
+# Trading terminal
+
+Interactive charts for 36 instruments (NQ, S&P 500, gold, NVIDIA, Krka, the large Nasdaq companies and AI stocks), each with a news briefing, price projections and key numbers, plus a list of 20 names to watch this week.
+
+It has no dependencies and no build step.
+
+## Run it with live prices
+
+You need [Node.js](https://nodejs.org) 20 or newer.
+
+```
+cd terminal
+npm start
+```
+
+Then open http://localhost:4600. Prices refresh every 10 seconds.
+
+| What | How fresh |
+|---|---|
+| US stocks | live, including pre-market and after hours |
+| NQ, ES, gold futures | about 10 minutes behind |
+| Krka (Ljubljana) | every trade the exchange publishes; daily bars since 2018 |
+
+If [Claude Code](https://claude.com/claude-code) is installed on the same computer, "Update with Claude" rewrites a briefing, the projections or the weekly list from today's news. Updates are kept in your browser. Without it, everything else still works.
+
+To open the terminal from another device in your home network, start it with `HOST=0.0.0.0 npm start` and use the address of your computer. Do this only in a network you trust.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `npm start` | the live version |
+| `npm run snapshot` | downloads fresh prices for all instruments into `public/data`; add symbols to limit it: `npm run snapshot -- NVDA NQ` |
+| `npm run check` | checks all data files and texts: missing files, wrong order of levels, odd price jumps, bad links |
+
+`public` is also a complete page on its own. Served by any web server it works with the prices of the last snapshot.
+
+## On the chart
+
+- Drag to move, scroll or pinch to zoom, double-click to reset. Drag the price axis to stretch it.
+- Type letters to find a symbol, `1` to `9` to change the timeframe, arrow keys to read single bars.
+- `Shift` and drag measures a distance.
+- The volume profile follows the visible bars. It can also show single sessions or a range you draw.
+- Lines, rays, rectangles, Fibonacci levels and long or short positions stay with the symbol.
+
+## How the numbers are made
+
+- **Averages** are exponential (9, 20, 100, 200), calculated on the timeframe you are looking at.
+- **15m and 30m** bars are built from 5-minute bars, **4h** from hourly bars, **weekly, monthly and yearly** from daily bars.
+- **Volume profile** spreads the volume of finer bars over their price range. POC is the price with the most volume, the value area holds 70%.
+- **Projections**: bear and bull start from the volatility of the last 60 days and the last year. Base starts from the average analyst target, cut back, and adjusted for the trend and the levels. The chances are judgement. These are estimates, not advice.
+
+## Where things are
+
+| Path | Content |
+|---|---|
+| `server.mjs`, `lib/` | live server, price sources |
+| `public/js/symbols.js` | the list of instruments; add new ones here |
+| `public/js/chart.js` | the chart engine |
+| `public/js/panel.js`, `week.js` | briefing, projections, numbers, weekly list |
+| `public/js/ai.js` | what Claude is asked, and the checks on its answers |
+| `public/data/bars/` | price history as CSV |
+| `public/data/notes/` | briefings, projections and the weekly list as JSON |
+
+Prices come from Yahoo Finance and the Ljubljana Stock Exchange, company figures from filings via Yahoo Finance. Every news item links to its source.

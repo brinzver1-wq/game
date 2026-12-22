@@ -1,0 +1,43 @@
+// Save prices for the published page: node scripts/snapshot.mjs [SYMBOL ...]
+// Writes public/data/bars/*.csv, public/data/facts.json and public/data/manifest.json.
+
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
+import { SYMBOLS, BY_ID } from '../public/js/symbols.js';
+import { bars, toCsv, quotes, facts, fx } from '../lib/feeds.mjs';
+
+const out = new URL('../public/data/', import.meta.url), read = f => readFile(new URL(f, out), 'utf8').then(JSON.parse).catch(() => ({}));
+const pick = process.argv.slice(2).map(s => s.toUpperCase()), list = pick.length ? pick.map(s => BY_ID.get(s)).filter(Boolean) : SYMBOLS;
+await mkdir(new URL('bars/', out), { recursive: true });
+const F = await read('facts.json'), Q = (await read('manifest.json')).q || {}, failed = [], rows = {}, rates = new Map();
+const rate = (cur, sym) => { const k = cur + (sym.cur === '€' ? 'EUR' : 'USD'); if (!rates.has(k)) rates.set(k, fx(cur, k.slice(3))); return rates.get(k); };
+const attempt = async (what, work) => { try { return await work(); } catch (e) { failed.push(`${what}: ${e.message}`); return null; } };
+
+async function one(sym) {
+  const n = rows[sym.s] = {};
+  for (const base of ['1d', '5m', '1h']) await attempt(`${sym.s} ${base}`, async () => {
+    const r = await bars(sym.s, base);
+    if (r.length < 2) throw new Error('empty');
+    n[base] = r;
+  });
+  if (sym.type === 'stock') { const f = await attempt(`${sym.s} filings`, () => facts(sym.s, rate)); if (f) F[sym.s] = f; }
+}
+const queue = [...list];
+await Promise.all(Array.from({ length: 4 }, async () => { while (queue.length) await one(queue.shift()); }));
+Object.assign(Q, await quotes(list.map(s => s.s)));
+// The market moved while this ran: end every series on the same last price. A quote older than the newest bar gives way to it.
+for (const { s } of list) { const b = rows[s]['5m']?.at(-1), q = Q[s]; if (b && q && b[0] > q.t) { q.p = b[4]; q.t = b[0]; } }
+for (const { s } of list) for (const [base, r] of Object.entries(rows[s])) {
+  const p = Q[s]?.p, b = r.at(-1), start = typeof b[0] === 'string' ? Date.parse(b[0]) / 1000 : b[0];
+  if (p && Q[s].t >= start) { b[4] = p; b[2] = Math.max(b[2], p); b[3] = Math.min(b[3], p); }
+  await writeFile(new URL(`bars/${s}-${base}.csv`, out), toCsv(r));
+}
+await writeFile(new URL('facts.json', out), JSON.stringify(F));
+await writeFile(new URL('manifest.json', out), JSON.stringify({ at: Date.now(), q: Q }));
+
+const pct = (a, b) => ((a / b - 1) * 100).toFixed(2) + '%';
+for (const { s } of list) {
+  const q = Q[s], r = rows[s];
+  if (!q) { failed.push(`${s} quote`); continue; }
+  console.log(s.padEnd(6), String(q.p).padStart(10), pct(q.p, q.pc).padStart(8), (q.x ? `outside hours ${q.x} ${pct(q.x, q.p)}` : '').padEnd(32), ['1d', '1h', '5m'].map(b => `${b} ${r[b]?.length ?? '-'}`).join(', '), ' from', r['1d']?.[0][0]);
+}
+if (failed.length) { console.log('\nMissing:\n' + failed.join('\n')); process.exitCode = 1; }
