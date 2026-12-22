@@ -137,6 +137,13 @@ body[data-view="week"] .center, body[data-view="week"] .side, body[data-view="we
 .lg-ema.e9 { --c: var(--e9); } .lg-ema.e20 { --c: var(--e20); } .lg-ema.e100 { --c: var(--e100); } .lg-ema.e200 { --c: var(--e200); }
 .lg-ema b { color: var(--ink); font-weight: 700; }
 .lg-ema.off { text-decoration: line-through; opacity: .65; } .lg-ema.off b { display: none; }
+/* Several charts side by side: a tighter legend, and no price row where it would cover the candles. */
+@container (max-width: 450px) {
+  .charts:not([data-n="1"]) .legend .lg-row { column-gap: 7px; }
+  .charts:not([data-n="1"]) :is(.kv, .kv b, .lg-ema) { font-size: 12px; }
+  .charts:not([data-n="1"]) .lg-ema { padding-right: 2px; } .charts:not([data-n="1"]) .lg-ema::before { width: 7px; margin-right: 4px; }
+}
+@container (max-width: 330px) { .charts:not([data-n="1"]) .lg-row:nth-child(2) { display: none; } }
 .legend.bare .lg-row:not(:first-child), .legend.bare .chg { display: none; }
 .jump { position: absolute; right: 80px; bottom: 40px; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; background: var(--ink); color: var(--bg); }
 .pane-note { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; max-width: 44ch; margin: auto; }
