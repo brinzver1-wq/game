@@ -40,8 +40,8 @@ export class Pane {
     });
     this.legend = h('div', { class: 'legend' },
       h('div', { class: 'lg-row' }, this.nameEl, this.c.chg = h('b', { class: 'chg' }), this.stateEl),
-      h('div', { class: 'lg-row' }, kv('o', 'O'), kv('h', 'H'), kv('l', 'L'), kv('c', 'C'), kv('v', 'Vol')),
-      h('div', { class: 'lg-row' }, this.emas));
+      h('div', { class: 'lg-row' }, kv('o', 'O'), kv('h', 'H'), kv('l', 'L'), kv('c', 'C'), kv('v', 'Vol'), this.dayEl = h('span', { class: 'kv-day', hidden: true }, kv('poc', 'POC'), kv('vah', 'VAH'), kv('val', 'VAL'))),
+      h('div', { class: 'lg-row' }, this.emas, this.vwapEl = h('span', { class: 'lg-ema vwap', hidden: true }, this.vwapName = h('span'), ' ', this.c.vwap = h('b'))));
     this.stage = h('div', { class: 'stage', role: 'group' });
     this.jump = h('button', { class: 'jump', type: 'button', hidden: true, title: 'Go to the latest bar', onclick: () => this.chart.latest() }, icon('latest'));
     this.note = h('div', { class: 'pane-note', hidden: true });
@@ -52,7 +52,7 @@ export class Pane {
       onDraw: d => hooks.draw(this.sym.s, d),
       onSelect: d => hooks.select(this, d),
       onToolDone: () => hooks.toolDone(),
-      onView: () => { this.jump.hidden = !this.chart.awayFromLatest(); },
+      onView: () => { this.jump.hidden = !this.chart.awayFromLatest(); if (this.chart.byDay) this.queueLegend(); },
     });
     this.chart.setOptions(opts);
     // The legend floats over the plot, so the chart keeps its price scale clear of it.
@@ -89,6 +89,7 @@ export class Pane {
   /** Newer bars have arrived for this symbol, in the resolution `base`. */
   async update(base) {
     const { sym, tf, token } = this;
+    if (!this.note.hidden) { if (TIMEFRAMES[tf].base === base) this.show(sym, tf); return; }        // the prices that were missing are here now
     if (TIMEFRAMES[tf].base === base) {
       const bars = await loadBars(sym, tf).catch(() => null);
       if (!bars || token !== this.token) return;
@@ -129,6 +130,11 @@ export class Pane {
     c.chg.className = 'chg ' + (chg >= 0 ? 'up' : 'down');
     c.v.textContent = (this.sym.turn || '') + fmtVol(C.bars.v[i]); c.v.parentElement.hidden = !C.hasVol || (this.sym.byTime && !C.bars.v[i]);       // an empty figure of a source without reliable volume says nothing
     for (const n of EMA_SET) { const v = C.ema[n][i]; c['e' + n].textContent = v === v ? f(v) : '–'; }
+    const P = C.dayProfile(i);         // the day under the crosshair, in line with its marks on the chart
+    this.dayEl.hidden = !P;
+    if (P) for (const k of ['poc', 'vah', 'val']) c[k].textContent = f(P[k]);
+    const w = C.o.vwap && C.vwap; this.vwapEl.hidden = !w;
+    if (w) { this.vwapName.textContent = this.sym.byTime ? 'TWAP' : 'VWAP'; c.vwap.textContent = w[i] === w[i] ? f(w[i]) : '–'; }
     this.emas.forEach((el, k) => { const on = !!C.o.ema[EMA_SET[k]]; el.classList.toggle('off', !on); el.setAttribute('aria-pressed', on); });
   }
 }

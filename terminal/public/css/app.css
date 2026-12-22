@@ -43,7 +43,7 @@ small { font-size: 13px; }
 .sym { display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 0 6px; margin-left: -6px; border-radius: 4px; }
 .sym:hover { background: var(--panel); }
 .sym b { font-size: 21px; font-weight: 800; letter-spacing: -0.02em; }
-.sym span { font-weight: 600; white-space: nowrap; }
+.sym span { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .quote { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; white-space: nowrap; }
 .px { background: var(--accent); color: var(--onaccent); font-size: 19px; line-height: 30px; font-weight: 800; padding: 0 9px; border-radius: 3px; }
 .quote .chg { font-weight: 700; }
@@ -109,6 +109,7 @@ body[data-view="week"] .center, body[data-view="week"] .side, body[data-view="we
 .opt .line.e9 { background: var(--e9); } .opt .line.e20 { background: var(--e20); } .opt .line.e100 { background: var(--e100); } .opt .line.e200 { background: var(--e200); }
 .keys { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; padding: 2px 8px 6px; font-size: 13px; }
 .keys dd { color: var(--mute); }
+.menu-note { padding: 8px 8px 4px; margin-top: 4px; border-top: 1px solid var(--line2); font-size: 13px; line-height: 1.4; width: 0; min-width: 100%; }
 
 /* ---- charts */
 .work { display: grid; grid-template-columns: auto minmax(0, 1fr); min-height: 0; position: relative; }
@@ -125,16 +126,17 @@ body[data-view="week"] .center, body[data-view="week"] .side, body[data-view="we
 .stage canvas:first-child { transition: opacity .18s; }
 .pane.loading .stage canvas:first-child { opacity: .35; }
 .legend { position: absolute; left: 10px; top: 8px; pointer-events: none; display: grid; gap: 2px; max-width: calc(100% - 72px); }
-@container (max-width: 640px) { .lg-ema .lbl { display: none; } .legend .lg-row { column-gap: 9px; } }
+@container (max-width: 640px) { .lg-ema .lbl, .kv-day { display: none; } .legend .lg-row { column-gap: 9px; } }
 .lg-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
 .lg-row > * { background: color-mix(in srgb, var(--bg) 78%, transparent); border-radius: 3px; }
 .lg-name { pointer-events: auto; font-weight: 800; white-space: pre; padding: 1px 4px; margin-left: -4px; }
 .lg-state { color: var(--mute); }
+.kv-day { display: flex; gap: 12px; }
 .kv { color: var(--mute); font-size: 13px; } .kv b { margin-left: 2px; color: var(--ink); font-weight: 700; font-size: 13px; }
 .legend .chg { font-weight: 700; } .legend .chg.up { color: var(--up); } .legend .chg.down { color: var(--down); }
 .lg-ema { pointer-events: auto; font-size: 13px; font-weight: 600; color: var(--mute); padding: 1px 4px 1px 0; }
 .lg-ema::before { content: ""; display: inline-block; width: 12px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; background: var(--c); }
-.lg-ema.e9 { --c: var(--e9); } .lg-ema.e20 { --c: var(--e20); } .lg-ema.e100 { --c: var(--e100); } .lg-ema.e200 { --c: var(--e200); }
+.lg-ema.e9 { --c: var(--e9); } .lg-ema.e20 { --c: var(--e20); } .lg-ema.e100 { --c: var(--e100); } .lg-ema.e200 { --c: var(--e200); } .lg-ema.vwap { --c: var(--vwap); }
 .lg-ema b { color: var(--ink); font-weight: 700; }
 .lg-ema.off { text-decoration: line-through; opacity: .65; } .lg-ema.off b { display: none; }
 /* Several charts side by side: a tighter legend, and no price row where it would cover the candles. */
@@ -259,6 +261,7 @@ table { border-collapse: collapse; width: 100%; } th { font-weight: 500; text-al
   .weekview { grid-column: 1 / -1; }
   .layouts [data-n="4"] { display: none; }
 }
+@media (max-width: 999px) { .top { gap: 12px; } .sym { min-width: 0; } .when { display: none; } }
 /* ---- phone: one thing at a time, switched from the bottom */
 @media (max-width: 859px) {
   .app { grid-template-columns: minmax(0, 1fr); }
@@ -285,6 +288,20 @@ table { border-collapse: collapse; width: 100%; } th { font-weight: 500; text-al
   .pick { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 20px 0; }
   .p-id { grid-template-columns: 24px 1fr auto; align-items: start; } .p-id > .p-sym { grid-column: 2; } .p-id .p-px { grid-column: 3; grid-row: 1; display: grid; justify-items: end; gap: 0; line-height: 1.35; } .p-id .spark { display: none; } .p-id .p-ext { grid-column: 2 / -1; }
   .weekview { grid-column: 1; }
+}
+/* a phone on its side: every bar takes one line, so that the chart keeps its height */
+@media (max-width: 859px) and (max-height: 480px) {
+  .top { min-height: 44px; } .sym { min-height: 36px; }
+  .bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 0 6px; gap: 0 4px; } .tfs, .tools { flex: 1 0 auto; }
+  .mob button { min-height: 42px; }
+  .legend { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; }
+}
+@media (max-width: 859px) and (max-height: 360px) { .legend .lg-row:nth-child(3) { display: none; } }
+/* the narrowest phones */
+@media (max-width: 359px) {
+  .top { gap: 6px; padding: 0 8px; } .sym { gap: 5px; } .sym b { font-size: 18px; } .px { font-size: 16px; padding: 0 6px; } .quote { gap: 6px; font-size: 13px; }
+  .bar { padding: 4px 2px; } .bar button:not(.sq) { padding: 0 4px; } .tfs button:not(.sq) { min-width: 0; padding: 0 5px; } .tools button { font-size: 13px; }
+  .mob button { font-size: 12px; padding: 0; }
 }
 @media (pointer: coarse) { .seg button, .tabs button, .btn, .opt, .bar button:not(.sq), .ask input, .ask .btn { min-height: 44px; } .rail .sq, .bar .sq, .top .sq, .search .sq { width: 44px; height: 44px; } .lg-ema, .lg-name { padding-top: 3px; padding-bottom: 3px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

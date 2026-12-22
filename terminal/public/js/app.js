@@ -2,9 +2,9 @@
 
 import { SYMBOLS, GROUPS, BY_ID } from './symbols.js';
 import { TIMEFRAMES, TF_KEYS, LIVE, loadBase, loadBars, refreshBase, onBars, tzOffset, tradeDay } from './data.js';
-import { EMA_SET, fmtPrice, fmtPct, fmtMove, fmtFull } from './chart.js';
+import { EMA_SET, cleanDraws, fmtPrice, fmtPct, fmtMove, fmtFull } from './chart.js';
 import { Pane, TF_LABEL } from './panes.js';
-import { Panel, stamp, company } from './panel.js';
+import { Panel, TABS, stamp, company } from './panel.js';
 import { renderWeek, tickWeek } from './week.js';
 import { dailyStats, trend, weekLine, HORIZON } from './stats.js';
 import { h, fill, icon, spark, $ } from './dom.js';
@@ -18,23 +18,40 @@ const BASE = {
   panes: [{ s: 'NQ', tf: 'D' }, { s: 'NVDA', tf: '1h' }, { s: 'ES', tf: '1h' }, { s: 'GC', tf: '1h' }],
   opts: { type: 'candles', log: false, ema: { 9: true, 20: true, 100: true, 200: true }, vol: true, vp: 'visible', vwap: false, rsi: false, levels: true, proj: false, magnet: true },
 };
-const saved = local('ui', {});
-const S = { ...BASE, ...saved, opts: { ...BASE.opts, ...saved.opts, ema: { ...BASE.opts.ema, ...saved.opts?.ema } } };
-S.panes = BASE.panes.map((d, i) => { const p = saved.panes?.[i]; return p && BY_ID.has(p.s) && TIMEFRAMES[p.tf] ? { s: p.s, tf: p.tf } : { ...d }; });
+const MOB = [['chart', 'Chart'], ['brief', 'Briefing'], ['proj', 'Projections'], ['week', 'This week'], ['list', 'Symbols']];
+/** The saved state of the page. What is unknown or damaged falls back to the default, so an old entry can never break the page. */
+function mend(x) {
+  const obj = v => (v && typeof v === 'object' ? v : {}), one = (v, all, d) => (all.includes(v) ? v : d), yes = (v, d) => (typeof v === 'boolean' ? v : d);
+  x = obj(x); const o = obj(x.opts), D = BASE.opts;
+  return {
+    view: one(x.view, ['chart', 'week'], BASE.view), tab: one(x.tab, TABS.map(t => t[0]), BASE.tab), mob: one(x.mob, MOB.map(m => m[0]), BASE.mob),
+    layout: one(x.layout, [1, 2, 4], BASE.layout), active: one(x.active, [0, 1, 2, 3], BASE.active), tz: one(x.tz, ['exchange', 'local'], BASE.tz), rail: yes(x.rail, BASE.rail),
+    shut: GROUPS.filter(g => Array.isArray(x.shut) && x.shut.includes(g)),
+    panes: BASE.panes.map((d, i) => { const p = obj(obj(x.panes)[i]); return BY_ID.has(p.s) && TF_KEYS.includes(p.tf) ? { s: p.s, tf: p.tf } : { ...d }; }),
+    opts: {
+      ...Object.fromEntries(Object.entries(D).map(([k, d]) => [k, yes(o[k], d)])),
+      type: one(o.type, ['candles', 'heikin', 'line'], D.type), vp: one(o.vp, ['visible', 'session', 'off'], D.vp), ema: Object.fromEntries(EMA_SET.map(n => [n, yes(obj(o.ema)[n], D.ema[n])])),
+    },
+  };
+}
+const S = mend(local('ui', {}));
 const remember = () => keep('ui', S);
 
-let quotes = {}, facts = {}, asOf = 0, cut = false, week, panes = [];     // cut: the live feed does not answer
+let quotes = {}, facts = {}, asOf = 0, cut = false, week, panes = [];     // cut: the live feed does not answer, or has not yet ('slow')
 const notes = new Map(), wires = new Map(), wiredAt = new Map(), jobs = new Map(), messages = new Map();
 const narrow = matchMedia('(max-width: 859px)'), mid = matchMedia('(max-width: 1179px)');
 
-const act = () => panes[Math.min(S.active, panes.length - 1)];
-const cur = () => BY_ID.get(S.panes[Math.min(S.active, panes.length - 1)]?.s || 'NQ');
+/** How many charts this window has room for. */
+const room = n => (narrow.matches ? 1 : mid.matches ? Math.min(n, 2) : n);
+/** The chart in use. In a smaller window some charts are away, and then it is the last one still there. */
+const at = () => Math.min(S.active, (panes.length || room(S.layout)) - 1);
+const act = () => panes[at()], slot = () => S.panes[at()], cur = () => BY_ID.get(slot().s);
 const local_tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const tzOf = sym => (S.tz === 'local' ? local_tz : sym.tz);
 
 // ---------------------------------------------------------------- notes and quotes
 
-async function getJson(url) { const r = await fetch(url).catch(() => null); return r && r.ok ? r.json().catch(() => null) : null; }
+async function getJson(url, ms) { const r = await fetch(url, ms ? { signal: AbortSignal.timeout(ms) } : undefined).catch(() => null); return r && r.ok ? r.json().catch(() => null) : null; }
 const ms = x => (typeof x === 'number' ? x : Date.parse(x) || 0);
 const newer = (a, b) => (a && (!b || ms(a.at) > ms(b.at)) ? a : b);
 
@@ -50,8 +67,15 @@ function note(s) {
   }
   return notes.get(s);
 }
+/** Something saved earlier, put through the same check as a fresh answer. A damaged entry counts as missing. */
+const CHECK = { draw: cleanDraws, brief: AI.cleanBrief, proj: v => AI.cleanProj(v, v.px), week: v => AI.cleanWeek(v, SYMBOLS.map(s => s.s + ' ').join('\n')) };
+function sound(id, v) {
+  const kind = id.split('.')[0];
+  try { const r = CHECK[kind](v); return kind === 'draw' ? r : ms(v.at) > 0 && ms(v.at) < Date.now() + 864e5 ? { ...r, at: ms(v.at) } : undefined; } catch { return undefined; }
+}
+const stored = id => { const v = load(id); return v ? sound(id, v) : undefined; };
 function applySaved(s) {
-  const n = notes.get(s) || {}, brief = newer(load('brief.' + s), n.brief), proj = newer(load('proj.' + s), n.proj);
+  const n = notes.get(s) || {}, brief = newer(stored('brief.' + s), n.brief), proj = newer(stored('proj.' + s), n.proj);
   if (brief || proj) notes.set(s, { ...n, brief, proj });
 }
 function noteChanged(s) {
@@ -101,8 +125,7 @@ function build() {
   el.scrim = h('div', { class: 'scrim', onclick: () => document.body.classList.remove('list-open') });
   el.side = h('aside', { class: 'side', 'aria-label': 'Briefing and projections' });
   el.week = h('main', { class: 'weekview', tabindex: '-1' });
-  const mob = [['chart', 'Chart'], ['brief', 'Briefing'], ['proj', 'Projections'], ['week', 'This week'], ['list', 'Symbols']];
-  el.mob = h('nav', { class: 'mob', 'aria-label': 'Sections' }, mob.map(([k, l]) => tab(k, l, () => setMob(k))));
+  el.mob = h('nav', { class: 'mob', 'aria-label': 'Sections' }, MOB.map(([k, l]) => tab(k, l, () => setMob(k))));
   fill(document.body, el.top, h('div', { class: 'app' }, el.list, el.stage, el.side, el.week, el.scrim), el.mob);
   buildList();
   buildSearch();
@@ -144,7 +167,7 @@ function paintList() {
     const on = s === cur().s;
     r.el.classList.toggle('on', on); r.el.setAttribute('aria-current', on);
   }
-  el.fresh.textContent = !asOf ? '' : !LIVE ? `Prices as of ${stamp(asOf)}. They do not move while the page is open.` : cut ? `The price feed does not answer. Prices as of ${stamp(asOf)}.` : `Live. Updated ${new Date(asOf).toLocaleTimeString('en-GB')}.`;
+  el.fresh.textContent = !asOf ? '' : !LIVE ? `Prices as of ${stamp(asOf)}. They do not move while the page is open.` : cut ? `${cut === 'slow' ? 'Waiting for live prices.' : 'The price feed does not answer.'} Prices as of ${stamp(asOf)}.` : `Live. Updated ${new Date(asOf).toLocaleTimeString('en-GB')}.`;
 }
 
 function paintTop() {
@@ -167,7 +190,7 @@ const money2 = (sym, p) => fmtFull(sym, p);
 // ---------------------------------------------------------------- toolbar
 
 function paintBar() {
-  const p = S.panes[Math.min(S.active, panes.length - 1)] || S.panes[0];
+  const p = slot();
   for (const b of el.tfs.children) { const on = b.dataset.k === p.tf; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
   for (const b of el.layouts.children) { const on = +b.dataset.n === panes.length; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
   for (const b of el.views.children) b.setAttribute('aria-current', b.dataset.k === S.view);
@@ -200,7 +223,8 @@ function openMenu(btn, label, make) {
 const check = (id, label, on, fn, cls) => h('label', { class: 'opt', for: id }, h('input', { type: 'checkbox', id, checked: on, onchange: e => fn(e.target.checked) }), cls && h('i', { class: 'line ' + cls }), h('span', { text: label }));
 const radio = (name, items, val, fn) => items.map(([v, label, note]) => h('label', { class: 'opt', for: `${name}-${v}` }, h('input', { type: 'radio', name, id: `${name}-${v}`, value: v, checked: v === val, onchange: () => fn(v) }), h('span', null, label, note && h('small', { class: 'mute', text: note }))));
 const emaMenu = () => EMA_SET.map(n => check('ema-' + n, `EMA ${n}`, S.opts.ema[n], v => setOpt({ ema: { ...S.opts.ema, [n]: v } }), 'e' + n));
-const vpMenu = () => radio('vp', [['visible', 'What is on screen', 'Recalculated as you pan and zoom'], ['session', 'Each trading day', 'On 5m to 1h charts'], ['off', 'Off']], S.opts.vp, v => setOpt({ vp: v }));
+const vpMenu = () => [radio('vp', [['visible', 'What is on screen', 'Recalculated as you pan and zoom'], ['session', 'Each trading day', 'On 5m to 1h charts'], ['off', 'Off']], S.opts.vp, v => setOpt({ vp: v })),
+  h('p', { class: 'mute menu-note', text: 'POC is the price with the most volume. 70% of the volume lies between VAL and VAH.' })];
 const moreMenu = () => [
   h('h3', { text: 'Bars' }), radio('type', [['candles', 'Candles'], ['heikin', 'Heikin Ashi'], ['line', 'Line']], S.opts.type, v => setOpt({ type: v })),
   h('h3', { text: 'Show' }), check('o-vol', 'Volume', S.opts.vol, v => setOpt({ vol: v })), check('o-lev', 'Key levels', S.opts.levels, v => setOpt({ levels: v })), check('o-vwap', 'VWAP (intraday)', S.opts.vwap, v => setOpt({ vwap: v }), 'vwap'), check('o-rsi', 'RSI 14', S.opts.rsi, v => setOpt({ rsi: v })), check('o-log', 'Log scale', S.opts.log, v => setOpt({ log: v })),
@@ -216,7 +240,7 @@ const hooks = {
   toggleEma: n => setOpt({ ema: { ...S.opts.ema, [n]: !S.opts.ema[n] } }),
   hover: (p, t) => { for (const q of panes) if (q !== p && q.chart.ghost !== t) { q.chart.ghost = t; q.chart.touch(2); } },
   draw: (s, d) => { save('draw.' + s, d); for (const q of panes) if (q.sym?.s === s && q.chart.draws !== d) q.chart.setDrawings(d); },
-  drawings: s => load('draw.' + s) || [],
+  drawings: s => stored('draw.' + s) || [],
   projection,
   levels: s => { const p = pickOf(s); return p?.above && p.below ? [{ p: p.above, label: 'This week, above' }, { p: p.below, label: 'This week, below' }] : []; },
   tz: tzOf,
@@ -228,7 +252,7 @@ const hooks = {
 };
 
 function setLayout(n, quiet) {
-  n = narrow.matches ? 1 : mid.matches ? Math.min(n, 2) : n;
+  n = room(n);
   while (panes.length > n) panes.pop().destroy();
   while (panes.length < n) {
     const p = new Pane(hooks, S.opts), i = panes.length;
@@ -240,7 +264,7 @@ function setLayout(n, quiet) {
   paintActive();
 }
 function paintActive() {
-  panes.forEach((p, i) => p.el.classList.toggle('active', panes.length > 1 && i === S.active));
+  panes.forEach((p, i) => p.el.classList.toggle('active', panes.length > 1 && i === at()));
   paintBar(); paintTop(); paintList(); drawPanel(); route(); reveal();
 }
 /** Bring the open symbol into view in the list. */
@@ -248,7 +272,7 @@ const reveal = (block = 'nearest') => rows.get(cur().s)?.el.scrollIntoView({ blo
 
 function openSymbol(s) {
   const sym = BY_ID.get(s); if (!sym) return;
-  const P = S.panes[S.active];
+  const P = slot();
   P.s = s; remember();
   document.body.classList.remove('list-open');
   if (S.view !== 'chart') { S.view = 'chart'; S.mob = 'chart'; }
@@ -260,7 +284,7 @@ function openSymbol(s) {
   reveal();
 }
 function setTf(k) {
-  const P = S.panes[S.active]; P.tf = k; remember();
+  const P = slot(); P.tf = k; remember();
   if (S.opts.proj && !['D', 'W', 'M'].includes(k)) setOpt({ proj: false });
   act().show(BY_ID.get(P.s), k);
   paintBar();
@@ -268,7 +292,7 @@ function setTf(k) {
 function toggleProj() {
   const on = !S.opts.proj;
   setOpt({ proj: on });
-  if (on && !['D', 'W', 'M'].includes(S.panes[S.active].tf)) { S.panes[S.active].tf = 'D'; remember(); act().show(cur(), 'D'); paintBar(); }
+  if (on && !['D', 'W', 'M'].includes(slot().tf)) { slot().tf = 'D'; remember(); act().show(cur(), 'D'); paintBar(); }
   for (const p of panes) p.chart.home();
   if (on && narrow.matches) setMob('chart');
   drawPanel();
@@ -296,7 +320,7 @@ function fromHash() {
   const k = decodeURIComponent(location.hash.slice(1));
   if (k === routed.slice(1) && routed) return false;
   if (k === 'week') { S.view = 'week'; S.mob = 'week'; return true; }
-  if (BY_ID.has(k.toUpperCase())) { S.view = 'chart'; S.mob = 'chart'; S.panes[S.active].s = k.toUpperCase(); return true; }
+  if (BY_ID.has(k.toUpperCase())) { S.view = 'chart'; S.mob = 'chart'; slot().s = k.toUpperCase(); return true; }
   return false;
 }
 
@@ -375,8 +399,8 @@ async function run(key, work, paint) {
 function refreshNote(kind) {
   const sym = cur();
   return run(`${sym.s}|${kind}`, async signal => {
-    const f = await factText(sym);
-    const r = kind === 'brief' ? await AI.brief(sym, f, note(sym.s)?.brief, { signal }) : await AI.projections(sym, f, px(sym.s), { signal });
+    const f = await factText(sym), last = px(sym.s) || (await loadBase(sym, '1d')).c.at(-1);
+    const r = kind === 'brief' ? await AI.brief(sym, f, note(sym.s)?.brief, { signal }) : await AI.projections(sym, f, last, { signal });
     r.at = Date.now();
     save(`${kind}.${sym.s}`, r);
     applySaved(sym.s); noteChanged(sym.s);
@@ -443,13 +467,21 @@ function keys(e) {
 
 // ---------------------------------------------------------------- start
 
+const STORED = 'data/manifest.json'; let topped = false;
 async function loadQuotes() {
-  let r = await getJson(LIVE ? 'api/quotes' : 'data/manifest.json');
+  const r = await getJson(LIVE ? 'api/quotes' : STORED, LIVE ? 15000 : 0);
   cut = LIVE && !r;
-  if (cut && !asOf) r = await getJson('data/manifest.json');          // no connection from the start: show the stored prices
-  if (!r) { paintList(); paintTop(); return; }
+  if (r) takeQuotes(r); else if (cut && !asOf) await oldQuotes(); else { paintList(); paintTop(); }
+  if (r && LIVE && !topped && SYMBOLS.some(s => !quotes[s.s])) {          // one source is still silent: its symbols get their stored prices
+    topped = true;
+    const old = await getJson(STORED); if (old) { quotes = { ...old.q, ...quotes }; paintList(); paintTop(); }
+  }
+}
+/** The live feed is silent from the start: show the stored prices. */
+async function oldQuotes(slow) { const r = await getJson(STORED); if (!asOf) { cut = slow || true; if (r) takeQuotes(r); } }
+function takeQuotes(r) {
   for (const [s, q] of Object.entries(r.q)) if (quotes[s]?.t > q.t) { q.p = quotes[s].p; q.t = quotes[s].t; }
-  quotes = r.q; asOf = ms(r.at); paintList(); paintTop();
+  quotes = { ...quotes, ...r.q }; asOf = ms(r.at); paintList(); paintTop();        // a symbol missing from this answer keeps its last price
 }
 /** Quotes and bars are separate requests, and the bars are asked for last. Their price wins, so header, list and chart agree. */
 async function freshen(s, base) {
@@ -460,10 +492,11 @@ async function freshen(s, base) {
   q.p = b.c[i]; if (base !== '1d') q.t = Math.max(q.t, b.t[i]);
   paintList(); if (cur().s === s) paintTop();
 }
-let minute = 0;
+let minute = 0, asking = false;
 async function poll() {
-  if (document.hidden) return;
-  await loadQuotes();
+  if (document.hidden || asking) return;                                // one question at a time, also when the source is slow
+  asking = true;
+  try { await loadQuotes(); } finally { asking = false; }
   if (S.view === 'week') tickWeek(el.week, { week, quotes, outside });
   else if (S.tab === 'brief') wire(cur());
   else if (!reading()) drawPanel();
@@ -486,12 +519,12 @@ function start(kept) {
   loadQuotes().then(() => { drawPanel(); levels(); if (S.view === 'week') drawWeek(); if (LIVE) pull(); });
   getJson('data/facts.json').then(f => { if (f) { facts = f; if (S.tab === 'stats') drawPanel(); } });
   if (S.view === 'week') drawWeek();
-  setWeek(load('week'));
+  setWeek(stored('week'));
   getJson('data/notes/week.json').then(w => { if (w) setWeek(w); else if (!week) week = null; if (S.view === 'week') drawWeek(); drawPanel(); levels(); });
   onBars((s, base) => { freshen(s, base); for (const p of panes) if (p.sym?.s === s) p.update(base); });
-  if (LIVE) { setInterval(poll, 10000); document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); }); }
+  if (LIVE) { setTimeout(() => { if (!asOf) oldQuotes('slow'); }, 4000); setInterval(poll, 10000); document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); }); }
 
-  addEventListener('hashchange', () => { if (fromHash()) { remember(); const P = S.panes[S.active]; act().show(BY_ID.get(P.s), P.tf); paintActive(); if (S.view === 'week') drawWeek(); } });
+  addEventListener('hashchange', () => { if (fromHash()) { remember(); const P = slot(); act().show(BY_ID.get(P.s), P.tf); paintActive(); if (S.view === 'week') drawWeek(); } });
   addEventListener('keydown', keys);
   const theme = () => requestAnimationFrame(() => { for (const p of panes) p.chart.setTheme(); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', theme);
@@ -507,8 +540,8 @@ function start(kept) {
   AI.ready().then(ok => { if (ok) { drawPanel(); if (S.view === 'week') drawWeek(); } });
   connect((id, v) => {
     const [kind, s] = id.split('.');
-    if (kind === 'week') setWeek(v);
-    else if (kind === 'draw') { for (const p of panes) if (p.sym?.s === s) p.chart.setDrawings(v); }
+    if (kind === 'week') setWeek(sound(id, v));
+    else if (kind === 'draw') { for (const p of panes) if (p.sym?.s === s) p.chart.setDrawings(sound(id, v)); }
     else if (kind === 'brief' || kind === 'proj') { if (notes.has(s)) { applySaved(s); noteChanged(s); } }
   });
 }

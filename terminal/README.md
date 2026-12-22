@@ -41,16 +41,16 @@ To open the terminal from another device in your home network, start it with `HO
 - Drag to move, scroll or pinch to zoom, double-click to reset. Drag the price axis to stretch it.
 - Type letters to find a symbol, `1` to `9` to change the timeframe, arrow keys to read single bars.
 - `Shift` and drag measures a distance.
-- The volume profile follows the visible bars. It can also show single sessions or a range you draw.
+- The volume profile follows the visible bars. It can also show single sessions or a range you draw. Its levels (POC, VAH, VAL) stand on the price axis.
 - Lines, rays, rectangles, Fibonacci levels and long or short positions stay with the symbol.
 
 ## How the numbers are made
 
 - **Averages** are exponential (9, 20, 100, 200), calculated on the timeframe you are looking at.
 - **15m and 30m** bars are built from 5-minute bars, **4h** from hourly bars, **weekly, monthly and yearly** from daily bars.
-- **Volume profile** spreads the volume of finer bars over their price range. POC is the price with the most volume, the value area holds 70%. Indexes, currencies and crypto have no reliable intraday volume at the source, so their profile counts the time spent at each price and says so.
+- **Volume profile** spreads the volume of finer bars over their price range. POC is the price with the most volume, the value area between VAL and VAH holds 70%. All three are prices that really trade; on a log scale the rows are equally large in percent. Indexes, currencies and crypto have no reliable intraday volume at the source, so their profile counts the time spent at each price and says so.
 - **SBITOP inside the day**: the exchange shows the index minute by minute only for today. Older bars are worked out from every trade in the eleven shares of the index: price times number of shares, added up, divided by a figure that follows from the last official close. Each day is then matched to the official open, high, low and close. Volume is the turnover of these shares in euros. A year of such bars comes with the program (`lib/SBITOP-5m.csv`), later days are added by the server.
-- **Prices are repaired where the source is wrong**: misprints outside the range of the day, doubled or added-up volume, days that mix two futures contracts. The rules are in `lib/feeds.mjs`.
+- **Prices are repaired where the source is wrong**: misprints outside the range of the day, doubled or added-up volume, days that mix two futures contracts. The rules are in `lib/feeds.mjs`. Crude oil below zero on 20 and 21 April 2020 is no mistake and stays in; a log scale cannot show that part.
 - **Projections**: bear and bull start from the volatility of the last 60 days and the last year. Base starts from the average analyst target, cut back, and adjusted for the trend and the levels. The chances are judgement. These are estimates, not advice.
 
 ## Where things are

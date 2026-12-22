@@ -25,7 +25,7 @@ async function one(sym) {
 }
 const queue = [...list];
 await Promise.all(Array.from({ length: 8 }, async () => { while (queue.length) await one(queue.shift()); }));
-Object.assign(Q, await quotes(list.map(s => s.s)));
+Object.assign(Q, await quotes(list.map(s => s.s), true));
 // The market moved while this ran: end every series on the same last price. A quote older than the newest bar gives way to it.
 for (const { s } of list) { const b = rows[s]['5m']?.at(-1), q = Q[s]; if (b && q && b[0] > q.t) { q.p = b[4]; q.t = b[0]; } }
 for (const { s } of list) for (const [base, r] of Object.entries(rows[s])) {

@@ -13,7 +13,7 @@ export function keep(k, v) {
 }
 
 let col = null;                                  // private collection, once storage has answered in full
-const unsent = new Set(local('unsent', []));     // saved here but not confirmed there
+const unsent = new Set([].concat(local('unsent', [])).filter(k => typeof k === 'string'));     // saved here but not confirmed there
 const busy = new Set();
 
 export const load = k => local(k)?.v;

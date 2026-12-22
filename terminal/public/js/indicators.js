@@ -83,46 +83,79 @@ export function niceStep(raw) {
   return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * mag;
 }
 
+/** The step prices move in around bar `i`, read from the prices themselves. 0 if they follow none, as after a stock split. */
+export function tickSize(b, i, dec) {
+  const a = Math.max(0, Math.min(i, b.n - 1) - 300), z = Math.min(b.n - 1, a + 300), unit = Math.pow(10, -dec), V = [];
+  let lo = Infinity, hi = -Infinity, best = 0;
+  for (let k = a; k <= z; k++) { V.push(b.o[k], b.h[k], b.l[k], b.c[k]); if (b.l[k] < lo) lo = b.l[k]; if (b.h[k] > hi) hi = b.h[k]; }
+  for (const m of [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000]) {
+    const s = m * unit;
+    if (m > 1 && s > hi - lo) break;
+    let off = 0;
+    for (const v of V) { const q = v / s; if (Math.abs(q - Math.round(q)) > 0.02) off++; }
+    if (off <= V.length * 0.01) best = s;
+  }
+  return best;
+}
+
+/** Rows for a profile, each around a price of its own: `step` apart, or on a log scale the same percentage apart. */
+export const rowsAround = (step, log) => (log
+  ? { min: 1e-9, row: p => Math.round(Math.log(Math.max(p, 1e-9)) / step), edge: r => Math.exp((r - 0.5) * step), mid: r => Math.exp(r * step) }
+  : { row: p => Math.round(p / step), edge: r => (r - 0.5) * step, mid: r => r * step });
+/** Rows between multiples of `step`. The value area then runs from edge to edge. */
+const rowsBetween = step => ({ row: p => Math.floor(p / step), edge: r => r * step, mid: r => (r + 0.5) * step, outer: true });
+
 /**
- * Volume by price for bars i0..i1. Each bar's volume is spread evenly between its low and high.
- * Rows sit on fixed multiples of `step`, so they stay put while the chart is panned.
+ * Volume by price for bars i0..i1. Each bar's volume is spread evenly over the prices between its low and high.
+ * Rows have fixed places, so they stay put while the chart is panned. `rows` is a step or the result of rowsAround.
  * byTime: every bar counts the same, which gives the time spent at each price.
+ * tick: the step prices move in. A bar from 250.0 to 250.5 in steps of 0.5 then counts half for each of its two prices.
+ * A log scale has no place for what traded at zero or below, so that part is left out there.
  */
-export function volumeProfile(b, i0, i1, step, byTime = false) {
+export function volumeProfile(b, i0, i1, rows, byTime = false, tick = 0) {
+  const G = typeof rows === 'number' ? rowsBetween(rows) : rows, pad = tick / 2 * (1 - 1e-6);
   let lo = Infinity, hi = -Infinity;
   for (let i = i0; i <= i1; i++) { if (b.l[i] < lo) lo = b.l[i]; if (b.h[i] > hi) hi = b.h[i]; }
   if (!(hi >= lo)) return null;
-  const r0 = Math.floor(lo / step), rows = Math.max(1, Math.floor(hi / step) - r0 + 1);
-  if (rows > 4000) return null;
-  const up = new Float64Array(rows), dn = new Float64Array(rows);
+  const r0 = G.row(lo - pad), n = Math.max(1, G.row(hi + pad) - r0 + 1);
+  if (n > 20000) return null;
+  const up = new Float64Array(n), dn = new Float64Array(n), edge = Float64Array.from({ length: n + 1 }, (_, r) => G.edge(r0 + r));
   let total = 0;
   for (let i = i0; i <= i1; i++) {
-    const v = byTime ? 1 : b.v[i];
+    let v = byTime ? 1 : b.v[i], L = b.l[i] - pad;
     if (!(v > 0)) continue;
+    const side = b.c[i] >= b.o[i] ? up : dn, H = b.h[i] + pad;
+    if (L < G.min) { if (H <= G.min) continue; v *= (H - G.min) / (H - L); L = G.min; }
     total += v;
-    const side = b.c[i] >= b.o[i] ? up : dn;
-    const L = b.l[i] / step - r0, H = b.h[i] / step - r0;
-    const a = Math.floor(L), z = Math.min(rows - 1, Math.floor(H));
-    if (z <= a) { side[Math.min(a, rows - 1)] += v; continue; }
+    const a = Math.min(n - 1, Math.max(0, G.row(L) - r0)), z = Math.min(n - 1, G.row(H) - r0);
+    if (z <= a) { side[a] += v; continue; }
     const per = v / (H - L);
-    side[a] += (a + 1 - L) * per;
-    for (let r = a + 1; r < z; r++) side[r] += per;
-    side[z] += (H - z) * per;
+    side[a] += (edge[a + 1] - L) * per;
+    for (let r = a + 1; r < z; r++) side[r] += (edge[r + 1] - edge[r]) * per;
+    side[z] += (H - edge[z]) * per;
   }
   if (!total) return null;
   let poc = 0, max = 0;
-  for (let r = 0; r < rows; r++) { const t = up[r] + dn[r]; if (t > max) { max = t; poc = r; } }
+  for (let r = 0; r < n; r++) { const t = up[r] + dn[r]; if (t > max) { max = t; poc = r; } }
   // Value area: grow from the busiest row, two rows at a time, until it holds 70% of the volume.
   let a = poc, z = poc, sum = max;
-  const at = r => (r >= 0 && r < rows ? up[r] + dn[r] : 0);
-  while (sum < total * 0.7 && (a > 0 || z < rows - 1)) {
-    const above = z < rows - 1 ? at(z + 1) + at(z + 2) : -1;
+  const at = r => (r >= 0 && r < n ? up[r] + dn[r] : 0);
+  while (sum < total * 0.7 && (a > 0 || z < n - 1)) {
+    const above = z < n - 1 ? at(z + 1) + at(z + 2) : -1;
     const below = a > 0 ? at(a - 1) + at(a - 2) : -1;
-    if (above >= below) { sum += Math.max(0, above); z = Math.min(rows - 1, z + 2); }
+    if (above >= below) { sum += Math.max(0, above); z = Math.min(n - 1, z + 2); }
     else { sum += Math.max(0, below); a = Math.max(0, a - 2); }
   }
+  if (!G.outer) { while (at(z) <= max * 1e-9) z--; while (at(a) <= max * 1e-9) a++; }       // never end on a price without trades
+  // The price a row stands for. In the outermost rows only the part that was traded counts.
+  const price = r => {
+    const p = G.mid(r0 + r), l = Math.max(lo, edge[r]), h = Math.min(hi, edge[r + 1]);
+    if (G.outer || (p >= l && p <= h)) return p;
+    const m = (l + h) / 2, q = tick ? Math.round(m / tick) * tick : m;
+    return q >= l - tick * 1e-6 && q <= h + tick * 1e-6 ? q : m;
+  };
   return {
-    step, r0, rows, up, dn, max, total, pocRow: poc, vaLow: a, vaHigh: z,
-    poc: (r0 + poc + 0.5) * step, val: (r0 + a) * step, vah: (r0 + z + 1) * step, lo, hi,
+    row: p => G.row(p) - r0, edge, rows: n, up, dn, max, total, pocRow: poc, vaLow: a, vaHigh: z,
+    poc: price(poc), val: G.outer ? edge[a] : price(a), vah: G.outer ? edge[z + 1] : price(z), lo, hi,
   };
 }

@@ -55,7 +55,7 @@ export function parseBars(text) {
     const tt = f[0].length === 10 && f[0][4] === '-'
       ? Date.UTC(+f[0].slice(0, 4), +f[0].slice(5, 7) - 1, +f[0].slice(8, 10)) / 1000 : +f[0];
     const cc = +f[4];
-    if (!(cc > 0) || !isFinite(tt)) continue;
+    if (!cc || !isFinite(cc) || !isFinite(tt)) continue;
     t[n] = tt; o[n] = +f[1]; h[n] = +f[2]; l[n] = +f[3]; c[n] = cc; v[n] = +f[5] || 0;
     n++;
   }
@@ -173,10 +173,14 @@ const built = new Map();    // "NVDA|15m" -> bars
 const listeners = new Set();
 export const onBars = fn => (listeners.add(fn), () => listeners.delete(fn));
 
+/** Bars from the live server, or null if it has none or stays silent. The first year of trades from Ljubljana takes a while. */
+const fromServer = (sym, base, tail) => fetch(`api/bars?s=${encodeURIComponent(sym.s)}&i=${base}${tail ? '&tail=1' : ''}`, { signal: AbortSignal.timeout(tail ? 15000 : sym.isin ? 90000 : 30000) })
+  .then(r => (r.ok ? r.text() : null)).then(t => (t ? parseBars(t) : null)).catch(() => null);
+
 async function fetchBase(sym, base) {
-  const url = LIVE ? `api/bars?s=${encodeURIComponent(sym.s)}&i=${base}` : `data/bars/${sym.s}-${base}.csv`;
-  let r = await fetch(url).catch(() => null);
-  if ((!r || !r.ok) && LIVE) r = await fetch(`data/bars/${sym.s}-${base}.csv`).catch(() => null);
+  const live = LIVE && await fromServer(sym, base);
+  if (live?.n) return live;
+  const r = await fetch(`data/bars/${sym.s}-${base}.csv`).catch(() => null);
   if (!r || !r.ok) throw new Error(`No ${base} data for ${sym.s}`);
   return parseBars(await r.text());
 }
@@ -200,20 +204,24 @@ export async function loadBars(sym, tf) {
   return b;
 }
 
+const asked = new Set(), holes = new Map();      // series with a request on its way; series with a gap, and when it was last tried to close it
 /** Live mode: pull the newest bars for one resolution and tell the charts what changed. */
 export async function refreshBase(sym, base) {
-  const r = await fetch(`api/bars?s=${encodeURIComponent(sym.s)}&i=${base}&tail=1`).catch(() => null);
-  if (!r || !r.ok) return null;
-  const tail = parseBars(await r.text());
-  if (!tail.n) return null;
-  let cur = await loadBase(sym, base).catch(() => null);
+  const k = sym.s + '|' + base;
+  if (asked.has(k)) return null;
+  asked.add(k);
+  try { return await freshBars(sym, base, k); } finally { asked.delete(k); }
+}
+async function freshBars(sym, base, k) {
+  const tail = await fromServer(sym, base, true); if (!tail?.n) return null;
+  let cur = await loadBase(sym, base).catch(() => null); if (!cur?.n) return null;       // a few new bars are never taken for the whole series
   // The newest bars do not reach back to ours: a new session, or the page slept through one. Load everything again, so no hole stays.
-  if (cur?.n && tail.t[0] > cur.t[cur.n - 1]) {
-    const all = await fetchBase(sym, base).catch(() => null);
-    if (all?.n && all.t[all.n - 1] >= cur.t[cur.n - 1]) cur = all;
+  if (tail.t[0] > cur.t[cur.n - 1] || holes.has(k)) {
+    const due = !(Date.now() - holes.get(k) < 60000), all = due ? await fromServer(sym, base) : null;
+    if (all?.n && all.t[all.n - 1] >= cur.t[cur.n - 1]) { cur = all; holes.delete(k); } else if (due) holes.set(k, Date.now());
   }
   const next = mergeBars(cur, tail);
-  raw.set(sym.s + '|' + base, Promise.resolve(next));
+  raw.set(k, Promise.resolve(next));
   for (const tf of TF_KEYS) if (TIMEFRAMES[tf].base === base) built.delete(sym.s + '|' + tf);
   for (const fn of listeners) fn(sym.s, base);
   return next;

@@ -9,25 +9,27 @@ const YAHOO = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo
 const SEC = { '5m': 300, '1h': 3600, '1d': 86400 };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
-async function get(url, tries = 4) {
+async function get(url, tries = 4, ms = 20000) {
   for (let i = 0; ; i++) {
     let r, err;
-    try { r = await fetch(url, { headers: HEAD, signal: AbortSignal.timeout(20000) }); } catch (e) { err = e; }
+    try { r = await fetch(url, { headers: HEAD, signal: AbortSignal.timeout(ms) }); } catch (e) { err = e; }
     if (r?.ok) return r;
-    const retry = err || r.status === 429 || r.status >= 500;
+    const retry = err ? err.name !== 'TimeoutError' : r.status === 429 || r.status >= 500;       // a host that stays silent is not asked twice
     if (!retry || i >= tries - 1) throw new Error(`${new URL(url).host}: ${err ? err.cause?.code || err.message : 'HTTP ' + r.status}`);
     await wait(600 * 2 ** i);
   }
 }
 let turn = 0;
 /** Yahoo runs two equivalent hosts. Use them in turn, and fall back to the other. */
-async function yahoo(path) {
+async function yahoo(path, ms) {
   const a = turn++ % 2;
-  try { return await (await get(YAHOO[a] + path, 2)).json(); } catch (e) {
+  try { return await (await get(YAHOO[a] + path, 2, ms)).json(); } catch (e) {
     if (/HTTP 4(0|1|2[^9])/.test(e.message)) throw e;
-    return (await get(YAHOO[1 - a] + path)).json();
+    return (await get(YAHOO[1 - a] + path, 4, ms)).json();
   }
 }
+/** The result, or nothing if it takes too long. What arrives later is there for the next request. */
+const soon = (p, ms) => Promise.race([p, wait(ms)]);
 
 /** The local date of a moment. */
 const dateIn = (tz, t) => new Date((t + tzOffset(tz, t)) * 1000).toISOString().slice(0, 10);
@@ -40,7 +42,9 @@ const dayOf = (sym, t) => new Date(tradeDay(sym, t) * 864e5).toISOString().slice
 export async function bars(id, base, tail = false) {
   const sym = BY_ID.get(id);
   if (!sym || !SEC[base]) throw new Error('Unknown series');
-  if (sym.isin) return ljseBars(sym, base, tail, get);
+  // An empty series is a failure, so that nobody keeps it: the next request asks again. Only the newest bars may be missing.
+  const some = rows => { if (!rows.length && !tail) throw new Error(`${id}: no prices`); return rows; };
+  if (sym.isin) return some(await ljseBars(sym, base, tail, get));
   const now = Math.floor(Date.now() / 1000);
   const q = base === '5m' ? `interval=5m&range=${tail ? '1d' : '60d'}` : base === '1h' ? `interval=60m&range=${tail ? (tail === 'month' ? '1mo' : '5d') : '730d'}`
     : tail ? 'interval=1d&range=5d' : `interval=1d&period1=0&period2=${now}`;
@@ -49,7 +53,8 @@ export async function bars(id, base, tail = false) {
   const j = await ask(q).catch(e => { if (base === '1h' && !tail && /HTTP 422/.test(e.message)) return ask(`interval=60m&period1=${now - 728 * 86400}&period2=${now}`); throw e; });
   const r = j.chart?.result?.[0];
   if (!r) throw new Error(`${id}: ${j.chart?.error?.description || 'no data'}`);
-  const rows = tidy(r, sym, base);
+  let rows = some(tidy(r, sym, base));
+  if (base === '5m' && !tail && torn(sym, rows)) rows = join(rows, await ask(q).then(j => tidy(j.chart.result[0], sym, base)).catch(() => []));
   // No volume, or none that can be trusted: for crypto it is only the change of a 24-hour total, so hours don't add up to days.
   if (sym.byTime && (base !== '1d' || sym.dry)) for (const b of rows) b[5] = 0;
   const gauge = sym.type === 'index' && sym.dry;
@@ -180,13 +185,25 @@ function closed(days, S) {
   });
 }
 
+/** The source runs on many machines, and now and then one of them lacks an hour or two that the others have. Stocks and
+ *  indices trade without a break, so five-minute bars that stop for half an hour within a day are worth a second request. */
+const torn = (sym, rows) => (sym.type === 'stock' || sym.type === 'index') && rows.some((b, i) => i && b[0] - rows[i - 1][0] > 1800 && b[0] - rows[i - 1][0] < 30000);
+/** Two answers for the same series in one: what only the second one has goes into the holes of the first. */
+function join(rows, more) {
+  const have = new Set(rows.map(b => b[0])), add = more.filter(b => !have.has(b[0]) && b[0] > rows[0][0] && b[0] < rows.at(-1)[0]);
+  return add.length ? [...rows, ...add].sort((a, b) => a[0] - b[0]) : rows;
+}
+
+/** A price that can be real. Only crude oil has ever traded below zero, on 20 and 21 April 2020. */
+const real = (sym, p) => p > 0 || (sym.below && p < 0);
+
 function tidy(r, sym, base) {
   const T = r.timestamp || [], Q = r.indicators.quote[0], out = [], sec = SEC[base], daily = base === '1d';
   const local = t => Math.floor((t + tzOffset(sym.tz, t)) / 86400), end = r.meta.currentTradingPeriod?.regular?.end;
   const shut = t => (sym.type === 'stock' || sym.type === 'index') && ((t + tzOffset(sym.tz, t)) % 86400 >= sym.close || t >= end);
   for (let i = 0; i < T.length; i++) {
-    const c = Q.close[i]; if (!(c > 0)) continue;
-    const o = Q.open[i] > 0 ? Q.open[i] : c, h = Math.max(Q.high[i] || c, o, c), l = Math.min(Q.low[i] > 0 ? Q.low[i] : c, o, c), v = Q.volume[i] || 0;
+    const c = Q.close[i]; if (!real(sym, c)) continue;
+    const o = real(sym, Q.open[i]) ? Q.open[i] : c, h = Math.max(Q.high[i] || c, o, c), l = Math.min(real(sym, Q.low[i]) ? Q.low[i] : c, o, c), v = Q.volume[i] || 0;
     const last = out[out.length - 1]; let t = daily ? dayOf(sym, T[i]) : T[i];
     // The bar still forming, and the closing price after the bell, can arrive as an extra row: fold them in.
     if (last && (daily ? last[0] === t : t - last[0] < sec || (shut(t) && local(t) === local(last[0])))) { last[2] = Math.max(last[2], h); last[3] = Math.min(last[3], l); last[4] = c; last[5] = Math.max(last[5], v); continue; }
@@ -203,27 +220,32 @@ export function toCsv(rows, dec = 2) {
 
 // ---------------------------------------------------------------- quotes and headlines
 
-/** Last price, previous close, the recent path and the price outside trading hours, for many symbols at once. */
-export async function quotes(ids) {
+/** Last price, previous close, the recent path and the price outside trading hours, for many symbols at once. One source
+ *  that stays silent must not hold up the others, so every part has its own time limit. patient: wait for all of them. */
+export async function quotes(ids, patient = false) {
   const all = ids.map(id => BY_ID.get(id)).filter(Boolean), list = all.filter(s => !s.isin), out = {};
-  await Promise.all(all.filter(s => s.isin).map(async s => { const q = await ljseQuote(s, get).catch(() => null); if (q) out[s.s] = { p: q.p, pc: q.pc, t: q.t, spark: thin(q.path, 40) }; }));
+  const home = Promise.all(all.filter(s => s.isin).map(async s => { const q = await ljseQuote(s, get).catch(() => null); if (q) out[s.s] = { p: q.p, pc: q.pc, t: q.t, spark: thin(q.path, 40) }; }));
   const parts = []; for (let i = 0; i < list.length; i += 15) parts.push(list.slice(i, i + 15));
-  await Promise.all(parts.map(async part => {
-    const [today] = await Promise.all([lines(part, '1d'), recall(part), days(part)]);
+  const got = await Promise.allSettled(parts.map(async part => {
+    const [today] = await Promise.all([lines(part, '1d'), soon(recall(part), 6000), soon(days(part), 6000)]);
     for (const [s, { m, rows }] of today) {
+      if (!m.regularMarketPrice || !m.regularMarketTime) continue;
       const q = out[s.s] = { p: m.regularMarketPrice, pc: before(s, m.regularMarketTime) ?? m.previousClose ?? m.chartPreviousClose, t: m.regularMarketTime, spark: thin(path(s, rows), 40) };
       if (s.type === 'stock' && m.hasPrePostMarketData && m.fulldayPrice > 0 && m.fulldayPrice !== q.p && !open(m)) q.x = m.fulldayPrice;
     }
   }));
+  await soon(home, patient || !list.length ? 30000 : 1500);
+  // Some prices missing is fine, the page keeps its last ones. None at all is not an answer.
+  if (!list.some(s => out[s.s]) && list.length) throw got.find(r => r.reason)?.reason || new Error('The price source sent no prices');
   return out;
 }
 /** Five-minute closes of up to 15 symbols, as [time, close]. */
 async function lines(part, range) {
-  const j = await yahoo(`/v7/finance/spark?symbols=${part.map(s => encodeURIComponent(s.y)).join(',')}&range=${range}&interval=5m`), out = new Map();
+  const j = await yahoo(`/v7/finance/spark?symbols=${part.map(s => encodeURIComponent(s.y)).join(',')}&range=${range}&interval=5m`, 6000), out = new Map();
   for (const x of j.spark?.result || []) {
     const s = part.find(p => p.y === x.symbol), r = x.response?.[0]; if (!s || !r?.meta) continue;
     const C = r.indicators?.quote?.[0]?.close || [];
-    out.set(s, { m: r.meta, rows: (r.timestamp || []).map((t, i) => [t, C[i]]).filter(r => r[1] > 0).map(r => [r[0], +r[1].toFixed(4)]) });
+    out.set(s, { m: r.meta, rows: (r.timestamp || []).map((t, i) => [t, C[i]]).filter(r => real(s, r[1])).map(r => [r[0], +r[1].toFixed(4)]) });
   }
   return out;
 }

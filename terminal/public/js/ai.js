@@ -182,6 +182,7 @@ export function cleanBrief(r) {
 }
 
 export function cleanProj(r, px) {
+  if (!(px > 0)) throw bad();
   const one = x => {
     const [a, b, c] = [+x?.bear, +x?.base, +x?.bull];
     const p = list(x?.p, v => +v, 3), sum = p.reduce((s, v) => s + v, 0);
@@ -196,7 +197,7 @@ export function cleanProj(r, px) {
   };
 }
 
-function cleanWeek(r, known) {
+export function cleanWeek(r, known) {
   const seen = new Set();
   const picks = list(r?.picks, p => {
     const s = str(p?.s, 8).toUpperCase();

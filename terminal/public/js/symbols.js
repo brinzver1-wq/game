@@ -31,7 +31,7 @@ export const SYMBOLS = [
   { ...INDEX, s: 'US10Y', dry: true, y: '^TNX', name: 'US 10-year Treasury yield', short: '10-year yield', tz: 'America/New_York', open: 30000, close: 54000, dec: 3, unit: '%', kind: 'Yield', cases: ['Low', 'Base', 'High'], also: 'tnx bonds rates treasury yield ten year zn', ask: '^TNX', tell: 'All prices here are the yield in percent. "bear" means a lower yield, "bull" a higher one. Give changes in basis points.' },
   mkt('DXY', 'DX-Y.NYB', 'US Dollar Index', 'Dollar index', { kind: 'Currency', byTime: true, dry: true, also: 'usd dollar dx usdx', ask: 'dollar index' }),
   { ...FUT, s: 'EURUSD', y: 'EURUSD=X', name: 'Euro / US dollar', short: 'Euro / dollar', group: 'Markets', kind: 'Currency', type: 'currency', tz: 'Europe/London', open: 0, close: 86400, dec: 4, byTime: true, dry: true, also: 'eur usd euro forex fx', ask: 'EURUSD' },
-  mkt('CL', 'CL=F', 'WTI crude oil futures', 'Crude oil', { kind: 'Commodity', cur: '$', also: 'wti usoil oil crude', ask: 'CL=F' }),
+  mkt('CL', 'CL=F', 'WTI crude oil futures', 'Crude oil', { kind: 'Commodity', below: true, cur: '$', also: 'wti usoil oil crude', ask: 'CL=F' }),
   mkt('SI', 'SI=F', 'Silver futures', 'Silver', { kind: 'Commodity', dec: 3, cur: '$', also: 'xag xagusd slv', ask: 'SI=F' }),
   mkt('HG', 'HG=F', 'Copper futures', 'Copper', { kind: 'Commodity', dec: 4, cur: '$', also: 'copper', ask: 'HG=F' }),
   { ...COIN, s: 'BTC', y: 'BTC-USD', name: 'Bitcoin', dec: 0, also: 'btcusd btcusdt xbt crypto' },

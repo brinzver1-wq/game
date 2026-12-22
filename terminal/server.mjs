@@ -24,8 +24,8 @@ function cached(key, ms, make) {
   p.catch(() => { if (cache.get(key)?.p === p) c ? cache.set(key, c) : cache.delete(key); });
   return p;
 }
-const AGE = { '5m': 6e4, '1h': 3e5, '1d': 9e5 };
-const series = (s, i, tail) => cached(`${s}|${i}|${tail}`, tail ? 5000 : AGE[i], async () => toCsv(await bars(s, i, tail), BY_ID.get(s).dec));
+const AGE = new Map([['5m', 6e4], ['1h', 3e5], ['1d', 9e5]]);
+const series = (s, i, tail) => cached(`${s}|${i}|${tail}`, tail ? 5000 : AGE.get(i), async () => toCsv(await bars(s, i, tail), BY_ID.get(s).dec));
 
 // ---- Claude, through the Claude Code command line if it is installed here
 const claude = spawnSync('claude', ['--version'], { stdio: 'ignore', shell: process.platform === 'win32' }).status === 0;
@@ -36,6 +36,7 @@ function askClaude(prompt, res) {
     p.stdout.on('data', d => out += d); p.stderr.on('data', d => err += d);
     p.on('error', fail); p.on('close', c => (c === 0 ? done(out.trim()) : fail(new Error(err.trim().split('\n')[0] || 'claude stopped'))));
     res.on('close', () => { if (p.exitCode === null) p.kill(); });     // the reader pressed Stop or left the page
+    p.stdin.on('error', () => {});                                     // it stopped before it had read everything: 'close' above gives the reason
     p.stdin.end(prompt);
   });
 }
@@ -47,7 +48,7 @@ async function api(url, req, res) {
   const s = url.searchParams.get('s'), i = url.searchParams.get('i');
   switch (url.pathname) {
     case '/api/bars': {
-      if (!BY_ID.has(s) || !AGE[i]) return [400, 'text/plain', 'Unknown series'];
+      if (!BY_ID.has(s) || !AGE.has(i)) return [400, 'text/plain', 'Unknown series'];
       return [200, TYPE['.csv'], await series(s, i, url.searchParams.has('tail'))];
     }
     case '/api/quotes': return [200, TYPE['.json'], await cached('quotes', 5000, async () => JSON.stringify({ at: Date.now(), q: await quotes(SYMBOLS.map(x => x.s)) }))];
@@ -61,16 +62,20 @@ async function api(url, req, res) {
   return [404, 'text/plain', 'Not found'];
 }
 
+const GONE = new Set(['ENOENT', 'EISDIR', 'ENOTDIR', 'ENAMETOOLONG']), ODD = new Set(['ERR_INVALID_URL', 'ERR_INVALID_ARG_VALUE']);
 createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://x');
-  const send = (code, type, data) => { res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }); res.end(data); };
-  try {
+  const send = (code, type, data) => { if (res.headersSent) return; res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }); res.end(data); };
+  try {                                                                  // no request, however broken, may stop the server
+    const url = new URL(req.url, 'http://x');
     if (url.pathname.startsWith('/api/')) return send(...await api(url, req, res));
+    if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, 'text/plain', 'Not allowed');
     const file = normalize(join(ROOT, decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname)));
     if (!file.startsWith(ROOT + sep)) return send(403, 'text/plain', 'No');
     send(200, TYPE[extname(file)] || 'application/octet-stream', await readFile(file));
   } catch (e) {
-    send(e.code === 'ENOENT' ? 404 : 502, 'text/plain', e.code === 'ENOENT' ? 'Not found' : String(e.message));
+    if (GONE.has(e.code)) send(404, 'text/plain', 'Not found');
+    else if (ODD.has(e.code) || e instanceof URIError || e instanceof SyntaxError) send(400, 'text/plain', 'This address or request makes no sense');
+    else send(502, 'text/plain', String(e.message));
   }
 }).listen(PORT, HOST, () => {
   for (const x of SYMBOLS) if (x.isin) series(x.s, '5m', false).catch(() => {});      // the first start collects a year of trades from Ljubljana, so begin now

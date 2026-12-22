@@ -2,7 +2,7 @@
 // Two stacked canvases: `base` holds everything that moves with the data, `over` holds
 // the crosshair and drawings, so hovering never repaints the candles.
 
-import { ema, rsi, vwap, heikin, volumeProfile, niceStep } from './indicators.js';
+import { ema, rsi, vwap, heikin, volumeProfile, rowsAround, tickSize, niceStep } from './indicators.js';
 import { TIMEFRAMES, tzOffset, futureTimes, sessionNumbers } from './data.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -12,6 +12,14 @@ const two = n => (n < 10 ? '0' + n : '' + n);
 
 export const EMA_SET = [9, 20, 100, 200];
 const FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.272, 1.618];
+
+/** Points of each kind of drawing. */
+const POINTS = { line: 2, ray: 2, hline: 1, rect: 2, fib: 2, vpr: 2, pos: 3 };
+/** The saved drawings that can be shown: the same list if nothing is wrong with it. */
+export function cleanDraws(v) {
+  const ok = d => POINTS[d?.type] > 0 && Array.isArray(d.pts) && d.pts.length === POINTS[d.type] && d.pts.every(p => Number.isFinite(p?.t) && Number.isFinite(p?.p));
+  return !Array.isArray(v) ? [] : v.every(ok) ? v : v.filter(ok);
+}
 
 export function fmtPrice(p, dec = 2) {
   if (!isFinite(p)) return '–';
@@ -30,7 +38,7 @@ export function fmtVol(v) {
 export const fmtPct = (x, d = 2) => (!isFinite(x) ? '–' : (x > 0 ? '+' : x < 0 ? '−' : '') + Math.abs(x).toFixed(d) + '%');
 
 /** A move from one price to another. A yield moves in basis points, everything else in percent. */
-export const fmtMove = (sym, now, before, d = 2) => (sym.unit !== '%' ? fmtPct((now / before - 1) * 100, d) : fmtPct((now - before) * 100, Math.abs(now - before) < 0.1 ? 1 : 0).replace('%', ' bp'));
+export const fmtMove = (sym, now, before, d = 2) => (sym.unit !== '%' ? fmtPct((now - before) / Math.abs(before) * 100, d) : fmtPct((now - before) * 100, Math.abs(now - before) < 0.1 ? 1 : 0).replace('%', ' bp'));
 /** A price with its currency sign or unit. */
 export const fmtFull = (sym, p, dec = sym.dec) => (sym.cur || '') + fmtPrice(p, dec) + (sym.unit || '');
 
@@ -73,19 +81,21 @@ export class Chart {
     this.draws = []; this.sel = null; this.tool = null; this.pending = null; this.measure = null;
     this.undoStack = []; this.redoStack = [];
     this.levels = []; this.proj = null;
-    this.vpCache = new Map();
+    this.vpCache = new Map(); this.stepOf = new WeakMap();
+    this.tags = []; this.boxes = [];
     this.dirty = 3; this.raf = 0; this.last = 0;
     this.pointers = new Map();
     this.still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.loop = this.loop.bind(this);
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(host);
+    this.sharpen = () => { this.screen?.removeEventListener('change', this.sharpen); this.screen = matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`); this.screen.addEventListener('change', this.sharpen); this.resize(); };
     this.bind();
     this.layout();
-    this.resize();
+    this.sharpen();        // again whenever the window moves to a sharper or a coarser screen: its size stays the same then, so the observer is silent
   }
 
-  destroy() { this.ro.disconnect(); cancelAnimationFrame(this.raf); this.base.remove(); this.over.remove(); this.dead = true; }
+  destroy() { this.ro.disconnect(); this.screen.removeEventListener('change', this.sharpen); cancelAnimationFrame(this.raf); this.base.remove(); this.over.remove(); this.dead = true; }
 
   // -------------------------------------------------------------- inputs
 
@@ -141,7 +151,7 @@ export class Chart {
     this.times = new Float64Array(b.n + F);
     this.times.set(b.t); this.times.set(fut, b.n);
     this.sec = TIMEFRAMES[this.tf].sec;
-    this.vpCache.clear();
+    this.vpCache.clear(); this.dayRows = null;
     this.weigh();
   }
 
@@ -234,9 +244,11 @@ export class Chart {
 
   /** Newest bars at a comfortable width, with room on the right for the volume profile. */
   recent() {
-    const n = this.bars.n, count = Math.min(clamp(Math.round(this.W / 7.5), 40, 180), n + 4), air = this.o.vp === 'visible' ? 0.13 : 0.06;
-    return { from: n - count, to: n - 1 + Math.max(3, count * air) };
+    const n = this.bars.n, count = Math.min(clamp(Math.round(this.W / 7.5), 40, 180), n + 4);
+    return { from: n - count, to: n - 1 + this.air(count) };
   }
+  /** Bars left empty after the newest one: room for the profile and for the names of averages and levels. */
+  air(span) { return Math.max(3, span * (this.o.vp === 'visible' ? 0.13 : 0.06), this.o.vp === 'off' ? 0 : span * Math.min(66, this.W * 0.24) / this.W); }
 
   fit(from, to, animate = true) {
     const bw = clamp(this.W / Math.max(2, to - from), 0.05, 60);
@@ -262,6 +274,7 @@ export class Chart {
 
   loop(ts) {
     this.raf = 0;
+    if (this.dpr !== Math.min(window.devicePixelRatio || 1, 3)) this.resize();
     const dt = clamp(ts - this.last, 1, 40);
     this.last = ts;
     let more = false;
@@ -319,7 +332,10 @@ export class Chart {
   range() {
     const v = this.view, [i0, i1] = this.visible();
     let lo = Infinity, hi = -Infinity;
-    for (let i = i0; i <= i1; i++) { if (v.l[i] < lo) lo = v.l[i]; if (v.h[i] > hi) hi = v.h[i]; }
+    for (let i = i0; i <= i1; i++) {
+      let l = v.l[i]; if (l <= 0 && this.o.log) l = Math.min(...[v.o[i], v.h[i], v.c[i]].filter(p => p > 0));      // there is no zero on a log scale: such a bar runs off the bottom
+      if (l < lo) lo = l; if (v.h[i] > hi) hi = v.h[i];
+    }
     if (!(hi >= lo)) return null;
     let a = this.t(lo), b = this.t(hi);
     const span = Math.max(b - a, Math.abs(b) * 1e-4, 1e-9);
@@ -422,7 +438,7 @@ export class Chart {
       return out;
     }
     const step = niceStep((hi - lo) / Math.max(2, this.mainH / 52));
-    for (let p = Math.max(0, Math.ceil(lo / step) * step); p <= hi; p += step) out.push(p);
+    for (let k = Math.ceil(lo / step); k * step <= hi; k++) if (k >= 0 || this.sym.below) out.push(k * step);
     return out;
   }
 
@@ -467,7 +483,7 @@ export class Chart {
     g.save();
     g.beginPath(); g.rect(0, 0, W, M); g.clip();
     const [i0, i1] = this.visible();
-    this.later = [];
+    this.boxes = []; this.marks = []; this.tags = []; this.vpShown = null;
     if (this.intraday) this.drawSessions(g, i0, i1, snap, s1);
     if (this.o.vp !== 'off') this.drawProfile(g, i0, i1);
     if (this.o.vol) this.drawVolume(g, i0, i1);
@@ -475,7 +491,7 @@ export class Chart {
     this.drawSeries(g, i0, i1);
     this.drawLines(g, i0, i1);
     if (this.o.levels) this.drawLevels(g, snap, s1);
-    for (const f of this.later) f();
+    for (const m of this.marks) this.profileWords(g, m, this.boxes);
     g.restore();
     if (this.rsiH) this.drawRsi(g, i0, i1, snap, s1);
 
@@ -490,7 +506,7 @@ export class Chart {
     g.textBaseline = 'middle';
     g.textAlign = 'left';
     this.font(g, 12);
-    for (const p of pt) { const y = this.y(p); if (y > 8 && y < M - 7) g.fillText(fmtPrice(p, dec), W + 9, y + 0.5); }
+    for (const p of pt) { const y = this.y(p); if (y > 8 && y < M - 7 && !this.tags.some(t => Math.abs(t.at - y) < 15)) g.fillText(fmtPrice(p, dec), W + 9, y + 0.5); }
     g.textAlign = 'center';
     for (const i of shown) {
       const x = this.x(i); if (x < 14 || x > W - 6) continue;
@@ -507,6 +523,7 @@ export class Chart {
       for (let x = 0; x < W; x += 5) g.fillRect(x, snap(ly), 2, s1);
       g.globalAlpha = 1;
     }
+    this.drawTags(g);
     this.tag(g, clamp(ly, 10, M - 10), fmtPrice(last, dec), T.accent, T.onaccent, 700);
   }
 
@@ -538,79 +555,160 @@ export class Chart {
     return [this.bars, i0, i1];
   }
 
-  profile(i0, i1, step) {
+  /** The step prices moved in at bar `i` of a series. */
+  tick(src, i) {
+    let m = this.stepOf.get(src); if (!m) this.stepOf.set(src, m = new Map());
+    const k = Math.ceil(i / 100);
+    if (!m.has(k)) m.set(k, tickSize(src, k * 100, this.sym.dec));
+    return m.get(k);
+  }
+
+  wideLog() { return this.o.log && this.price(0) / Math.max(this.price(this.mainH), 1e-9) > 1.9; }
+
+  /** Rows about `px` high for the bars i0..i1: around prices that really trade, or equally high on a wide log scale. */
+  rows(i0, i1, px) {
+    const [src, , z] = this.profileSource(i0, i1), n = clamp(this.mainH / px, 24, 110), log = this.wideLog(), v = this.bars, tick = log ? 0 : this.tick(src, z);
+    let lo = Infinity, hi = -Infinity;
+    for (let i = i0; i <= i1; i++) { if (v.l[i] < lo) lo = v.l[i]; if (v.h[i] > hi) hi = v.h[i]; }
+    let s = niceStep(Math.max((log ? this.b - this.a : this.price(0) - this.price(this.mainH)) / n, (log ? this.t(hi) - this.t(lo) : hi - lo) / 3500));
+    if (tick) { s = Math.max(s, tick); while (Math.abs(s / tick - Math.round(s / tick)) > 1e-6) s = niceStep(s * 1.01); }
+    return { key: (log ? 'log' : '') + s + '|' + tick, G: rowsAround(s, log), tick };
+  }
+
+  profile(i0, i1, R) {
     const [src, a, z] = this.profileSource(i0, i1);
-    const key = a + '|' + z + '|' + step + '|' + src.n + '|' + src.v[z] + '|' + src.c[z];
+    const key = a + '|' + z + '|' + R.key + '|' + src.n + '|' + src.v[z] + '|' + src.c[z];
     let P = this.vpCache.get(key);
     if (P === undefined) {
-      P = volumeProfile(src, a, z, step, this.sym.byTime);
+      P = volumeProfile(src, a, z, R.G, this.sym.byTime, R.tick);
+      if (P) P.tick = R.tick;
       if (this.vpCache.size > 400) this.vpCache.clear();
       this.vpCache.set(key, P);
     }
     return P;
   }
 
-  rowStep(target) { return niceStep((this.price(0) - this.price(this.mainH)) / target); }
+  get byDay() { return this.o.vp === 'session' && this.intraday && this.tf !== '4h'; }
+  /** First and last bar of the trading day that bar `i` belongs to. */
+  dayOf(i) { const S = this.sess; let a = i, z = i; while (a > 0 && S[a - 1] === S[i]) a--; while (z + 1 < this.bars.n && S[z + 1] === S[i]) z++; return [a, z]; }
+  /** Profile of that day, in the rows now on screen. */
+  dayProfile(i) { return this.byDay && this.dayRows ? this.profile(...this.dayOf(i), this.dayRows) : null; }
 
   drawProfile(g, i0, i1) {
-    this.vpShown = null;
-    if (this.o.vp === 'session' && this.intraday && this.tf !== '4h') {
-      const S = this.sess, step = this.rowStep(clamp(this.mainH / 7, 24, 90));
-      let a = i0;
-      while (a > 0 && S[a - 1] === S[a]) a--;
-      while (a <= i1) {
-        let z = a;
-        while (z + 1 < this.bars.n && S[z + 1] === S[a]) z++;
-        const P = this.profile(a, z, step), x0 = this.x(a) - this.bw / 2, w = (z - a + 1) * this.bw;
-        if (P && w > 14) this.profileRows(g, P, x0, w * 0.72, 1, w > 70);
-        a = z + 1;
+    if (this.byDay) {
+      const R = this.dayRows = this.rows(i0, i1, 7), n = this.bars.n;
+      for (let i = i0; i <= i1;) {
+        const [a, z] = this.dayOf(i);
+        const P = this.profile(a, z, R), left = this.x(a) - this.bw / 2, x1 = this.x(z) + this.bw / 2, newest = z >= i1, last = z === n - 1;
+        // The day that is still running gets a readable width from its first minutes on.
+        const w = Math.max(Math.min((x1 - left) * 0.72, this.W * 0.45), last ? Math.min(90, this.W * 0.3) : 0);
+        if (P && w > 14) {
+          // While the start of a day is off the screen, its profile waits at the left edge until the end of the day pushes it out.
+          const x0 = Math.max(left, last ? 0 : Math.min(0, x1 - w)), m = { P, x0, x1: newest ? this.W : x1 };
+          this.profileRows(g, P, x0, w, 1);
+          this.profileLines(g, m);
+          if (newest) this.nameLevels(P); else this.marks.push(m);
+        }
+        i = z + 1;
       }
       return;
     }
-    const P = this.profile(i0, i1, this.rowStep(clamp(this.mainH / 6.5, 30, 110)));
+    const P = this.profile(i0, i1, this.rows(i0, i1, 6.5));
     if (!P) return;
-    const left = this.o.proj && !this.intraday;
-    const w = clamp(this.W * 0.19, 46, 240);
-    this.profileRows(g, P, left ? 0 : this.W, w, left ? 1 : -1, true);
+    const left = this.o.proj && !this.intraday, w = clamp(this.W * 0.19, 46, 240);
+    this.profileRows(g, P, left ? 0 : this.W, w, left ? 1 : -1);
+    const m = left ? { P, x0: 0, x1: w, more: 100 } : { P, x0: this.W - w, x1: this.W };
+    this.profileLines(g, m);
+    if (left) this.marks.push(m); else this.nameLevels(P);
     this.vpShown = { P, left, w };
   }
 
-  profileRows(g, P, x0, w, dir, labels) {
-    const T = this.theme, s = P.step;
-    const yv = r => this.y((P.r0 + r) * s);
+  /** The bars of a profile. They start at x0 and point right (dir 1) or left (-1); w is the length of the longest. */
+  profileRows(g, P, x0, w, dir) {
+    const T = this.theme;
     for (let r = 0; r < P.rows; r++) {
       const tot = P.up[r] + P.dn[r]; if (!tot) continue;
-      const y1 = yv(r), y0 = yv(r + 1), h = Math.max(1, y1 - y0 - (y1 - y0 > 3 ? 1 : 0));
+      let y1 = this.y(P.edge[r]), y0 = this.y(P.edge[r + 1]);
       if (y1 < 0 || y0 > this.mainH) continue;
-      const wu = P.up[r] / P.max * w, wd = P.dn[r] / P.max * w, inVA = r >= P.vaLow && r <= P.vaHigh;
+      if (y1 - y0 > 17) { y0 = (y0 + y1) / 2 - 8; y1 = y0 + 17; }        // prices far apart: a slim bar on each, not a wall
+      const h = Math.max(1, y1 - y0 - (y1 - y0 > 3 ? 1 : 0)), wu = P.up[r] / P.max * w, wd = P.dn[r] / P.max * w;
       if (r === P.pocRow) { g.globalAlpha = 0.85; g.fillStyle = T.accent; g.fillRect(dir > 0 ? x0 : x0 - wu - wd, y0, wu + wd, h); continue; }
-      g.globalAlpha = inVA ? 0.36 : 0.16;
+      g.globalAlpha = r >= P.vaLow && r <= P.vaHigh ? 0.36 : 0.16;
       g.fillStyle = T.up; g.fillRect(dir > 0 ? x0 : x0 - wu, y0, wu, h);
       g.fillStyle = T.down; g.fillRect(dir > 0 ? x0 + wu : x0 - wu - wd, y0, wd, h);
     }
     g.globalAlpha = 1;
-    if (labels) this.later.push(() => this.profileLabels(g, P, x0, w, dir));
   }
 
-  /** Point of control and value area, drawn over the candles so they stay readable. */
-  profileLabels(g, P, x0, w, dir) {
-    const T = this.theme, wide = Math.abs(w) > 110;
-    this.font(g, 12, 700); g.textBaseline = 'middle';
-    const mid = this.y(P.poc), top = (this.top || 0) + 10;
-    for (const [p, name] of [[P.vah, 'VAH'], [P.val, 'VAL'], [P.poc, 'POC']]) {
-      const y = this.y(p); if (y < 6 || y > this.mainH - 6) continue;
-      const len = dir * w;
-      g.fillStyle = name === 'POC' ? T.accent : T.mute; g.globalAlpha = name === 'POC' ? 0.9 : 0.7;
-      g.fillRect(Math.min(x0, x0 + len), Math.round(y), Math.abs(len), 1);
+  /** Lines at the point of control and at the edges of the value area. */
+  profileLines(g, { P, x0, x1 }) {
+    const T = this.theme;
+    for (const [p, s] of [[P.poc, 'POC'], [P.vah, 'VAH'], [P.val, 'VAL']]) {
+      const y = this.y(p); if (y < 0 || y > this.mainH) continue;
+      g.fillStyle = s === 'POC' ? T.accent : T.mute; g.globalAlpha = s === 'POC' ? 0.9 : 0.7;
+      g.fillRect(x0, Math.round(y), x1 - x0, 1);
       g.globalAlpha = 1;
-      if (!wide) continue;
-      const text = name + ' ' + fmtPrice(p, this.sym.dec), tw = g.measureText(text).width;
-      const tx = dir > 0 ? x0 + w + 6 : x0 - w - tw - 6;
-      let ty = name === 'VAH' ? Math.min(y, mid - 18) : name === 'VAL' ? Math.max(y, mid + 18) : y;        // keep clear of the POC label
-      if (ty < top) { if (top - y > 14 || (name === 'VAH' && mid - top < 18)) continue; ty = top; }        // and of the legend
-      g.fillStyle = T.bg; g.globalAlpha = 0.86; g.fillRect(tx - 4, ty - 9, tw + 8, 18); g.globalAlpha = 1;
-      g.fillStyle = name === 'POC' ? T.ink : T.mute; g.textAlign = 'left';
-      g.fillText(text, tx, ty + 0.5);
+    }
+  }
+
+  /** The prices of these lines, written where no candle is in the way. */
+  profileWords(g, { P, x0, x1, more = 0 }, boxes) {
+    const T = this.theme, half = Math.min(9, (this.y(P.edge[P.pocRow]) - this.y(P.edge[P.pocRow + 1])) / 2);
+    this.font(g, 11, 700);
+    for (const [p, s, ys] of [[P.vah, 'VAH', [-8]], [P.val, 'VAL', [9]], [P.poc, 'POC', [-half - 7, half + 8]]]) {
+      const y = this.y(p); if (y < 0 || y > this.mainH || (p === P.poc && s !== 'POC')) continue;
+      this.place(g, s + ' ' + fmtPrice(p, this.sym.dec), x0 + 3, x1 + more, ys.map(d => y + d), s === 'POC' ? T.ink : T.mute, boxes);
+    }
+  }
+
+  /** Writes `text` in the first free stretch between xa and xb, at the first height that has one. Nothing is written if a candle or another word is always in the way. */
+  place(g, text, xa, xb, heights, color, boxes) {
+    const tw = g.measureText(text).width, v = this.view, half = this.bw * 0.37 + 3;
+    xa = Math.max(xa, 6); xb = Math.min(xb, this.W - 4);
+    if (xb - xa < tw) return false;
+    const i0 = clamp(Math.floor(this.idx(xa)), 0, v.n - 1), i1 = clamp(Math.ceil(this.idx(xb)), 0, v.n - 1);
+    for (const y of heights) {
+      const t = y - 7, b = y + 7;
+      if (t < (this.top || 0) || b > this.mainH - 3) continue;
+      let from = xa;
+      for (let i = i0; i <= i1 + 1; i++) {
+        const end = i > i1;
+        if (!end && (this.y(v.h[i]) > b || this.y(v.l[i]) < t)) continue;
+        const to = end ? xb : Math.min(xb, this.x(i) - half);
+        for (let k = 0; k < boxes.length && from + tw <= to; k++) { const q = boxes[k]; if (q[0] < from + tw && q[2] > from && q[1] < b && q[3] > t) { from = q[2] + 5; k = -1; } }
+        if (from + tw <= to) {
+          g.textAlign = 'left'; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.lineWidth = 3;
+          g.strokeStyle = this.theme.bg; g.strokeText(text, from, y + 0.5); g.fillStyle = color; g.fillText(text, from, y + 0.5);
+          boxes.push([from, t, from + tw, b]);
+          return true;
+        }
+        if (!end) from = Math.max(from, this.x(i) + half);
+      }
+    }
+    return false;
+  }
+
+  /** Puts the levels of the newest profile on the price axis, pushed apart so that they and the last price stay readable. */
+  nameLevels(P) {
+    const M = this.mainH, ly = clamp(this.y(this.bars.c[this.bars.n - 1]), 10, M - 10);
+    const all = [[P.vah, 'VAH'], [P.poc, 'POC'], [P.val, 'VAL']].map(([p, s]) => ({ p, s, y: this.y(p) })).filter(t => t.y > 0 && t.y < M && (t.p !== P.poc || t.s === 'POC'));        // a value area of a single price needs one name
+    let edge = ly - 19;
+    const above = all.filter(t => t.y < ly || (t.y === ly && t.s === 'VAH'));
+    for (const t of above.reverse()) { t.at = Math.min(t.y, edge); edge = t.at - 19; }
+    edge = ly + 19;
+    for (const t of all) if (!above.includes(t)) { t.at = Math.max(t.y, edge); edge = t.at + 19; }
+    this.tags = all.filter(t => t.at > 8 && t.at < M - 8);
+  }
+
+  drawTags(g) {
+    const T = this.theme, W = this.W;
+    g.textAlign = 'left'; g.textBaseline = 'middle'; g.lineWidth = 1;
+    for (const t of this.tags) {
+      const y = Math.round(t.at), c = t.s === 'POC' ? T.ink : T.mute;
+      g.fillStyle = T.bg; g.strokeStyle = c;
+      g.beginPath(); g.roundRect(W - 31.5, y - 8.5, this.axisW + 29, 17, 3); g.fill(); g.stroke();
+      g.fillStyle = c; this.font(g, 11, 800); g.fillText(t.s, W - 26, y + 0.5);
+      this.font(g, 12, 600); g.fillText(fmtPrice(t.p, this.sym.dec), W + 9, y + 0.5);
     }
   }
 
@@ -712,9 +810,10 @@ export class Chart {
     ends.sort((p, q) => p.y - q.y);
     let prev = -99;
     for (const e of ends) {
-      const y = Math.max(e.y, prev + 12), x = Math.min(e.x + this.bw / 2 + 4, this.W - g.measureText(e.s).width - 3);
+      const y = Math.max(e.y, prev + 12), w = g.measureText(e.s).width, x = Math.min(e.x + this.bw / 2 + 4, this.W - w - (this.tags.some(t => Math.abs(t.at - y) < 15) ? 36 : 3));
       prev = y;
       if (y < 4 || y > this.mainH - 4) continue;
+      this.boxes.push([x - 2, y - 6, x + w + 2, y + 6]);
       g.lineWidth = 3; g.strokeStyle = T.bg; g.strokeText(e.s, x, y); g.fillStyle = e.c; g.fillText(e.s, x, y);
     }
   }
@@ -733,6 +832,7 @@ export class Chart {
       used.push(at);
       const s = l.label + '  ' + fmtPrice(l.p, this.sym.dec);
       g.lineWidth = 3; g.strokeStyle = T.bg; g.strokeText(s, 10, at); g.fillStyle = T.mute; g.fillText(s, 10, at);
+      this.boxes.push([8, at - 14, 14 + g.measureText(s).width, at + 1]);
     }
   }
 
@@ -804,13 +904,15 @@ export class Chart {
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, this.cw, this.ch);
     if (!this.bars) return;
-    if (this.rsiH && this.rsiY) { this.font(g, 12); g.fillStyle = T.mute; g.textAlign = 'left'; g.textBaseline = 'middle'; for (const v of [30, 70]) g.fillText('' + v, this.W + 9, this.rsiY(v)); this.font(g, 11, 700); g.fillText('RSI 14', 10, this.mainH + 14); }
+    if (this.rsiH && this.rsiY) { this.font(g, 12); g.fillStyle = T.mute; g.textAlign = 'left'; g.textBaseline = 'middle'; for (const v of [30, 70]) g.fillText('' + v, this.W + 9, this.rsiY(v)); this.drawRsiName(g); }
     g.save();
     g.beginPath(); g.rect(0, 0, this.W, this.mainH); g.clip();
+    this.words = [...this.boxes];
     for (const d of this.draws) this.drawOne(g, d, d === this.sel || d === this.hot);
     if (this.pending) this.drawOne(g, this.pending, true);
     if (this.measure) this.drawMeasure(g, this.measure);
     g.restore();
+    for (const d of this.draws) if (d.type === 'hline') { const y = this.y(d.pts[0].p); if (y > 0 && y < this.mainH) this.tag(g, clamp(y, 10, this.mainH - 10), fmtPrice(d.pts[0].p, this.sym.dec), T[d.color] || T.draw, T.bg); }
 
     const dash = (x, y, w, h) => { g.fillStyle = T.mute; if (w > h) for (let k = 0; k < w; k += 7) g.fillRect(x + k, y, 4, 1); else for (let k = 0; k < h; k += 7) g.fillRect(x, y + k, 1, 4); };
     if (this.ghost !== null && !this.cross) { const x = this.x(Math.round(this.indexOf(this.ghost))); if (x > 0 && x < this.W) { g.globalAlpha = 0.6; dash(Math.round(x), 0, 1, this.H); g.globalAlpha = 1; } }
@@ -834,14 +936,25 @@ export class Chart {
     }
   }
 
+  /** Name of the lower pane and its value at the crosshair, or at the newest bar. */
+  drawRsiName(g) {
+    const T = this.theme, n = this.bars.n, v = this.rsi[this.cross ? clamp(Math.round(this.idx(this.cross.x)), 0, n - 1) : n - 1], y = this.mainH + 14;
+    g.lineWidth = 3; g.lineJoin = 'round'; g.strokeStyle = T.bg;
+    this.font(g, 12, 600); g.strokeText('RSI 14', 10, y); g.fillStyle = T.mute; g.fillText('RSI 14', 10, y);
+    const x = 16 + g.measureText('RSI 14').width, s = v === v ? v.toFixed(1) : '–';
+    this.font(g, 12, 700); g.strokeText(s, x, y); g.fillStyle = T.ink; g.fillText(s, x, y);
+  }
+
   /** Volume traded, or time spent, at the hovered price, shown beside the profile. */
   profileTip(g, c) {
     const S = this.vpShown;
     if (!S || this.tool || this.sel || !(S.left ? c.x < S.w : c.x > this.W - S.w)) return;
-    const P = S.P, r = Math.floor(this.price(c.y) / P.step) - P.r0;
+    const P = S.P, r = P.row(this.price(c.y));
     if (r < 0 || r >= P.rows) return;
     const T = this.theme, tot = P.up[r] + P.dn[r];
-    const at = `${fmtPrice((P.r0 + r) * P.step, this.sym.dec)}–${fmtPrice((P.r0 + r + 1) * P.step, this.sym.dec)}`, part = (tot / P.total * 100).toFixed(1) + '%';
+    // The prices this row stands for: only those that can trade.
+    const k = P.tick, ends = k ? [Math.ceil(P.edge[r] / k - 1e-6) * k, Math.floor(P.edge[r + 1] / k + 1e-6) * k] : [P.edge[r], P.edge[r + 1]];
+    const at = [...new Set(ends.map(p => fmtPrice(p, this.sym.dec)))].join('–'), part = (tot / P.total * 100).toFixed(1) + '%';
     const s = this.sym.byTime ? `${part} of the time at ${at}` : `${this.sym.turn || ''}${fmtVol(tot)} traded at ${at}  (${part})`;
     this.font(g, 12, 600);
     const w = g.measureText(s).width + 16, x = S.left ? c.x + 12 : c.x - w - 12, y = clamp(c.y - 30, 4, this.mainH - 26);
@@ -861,7 +974,7 @@ export class Chart {
     else if (d.type === 'ray') {
       const dx = B[0] - A[0], dy = B[1] - A[1], k = dx > 0 ? (this.W - A[0]) / dx : dx < 0 ? -A[0] / dx : 1;
       seg(A[0], A[1], A[0] + dx * Math.max(1, k), A[1] + dy * Math.max(1, k));
-    } else if (d.type === 'hline') { seg(0, A[1], this.W, A[1]); text(fmtPrice(d.pts[0].p, dec), this.W - 8, A[1] - 10, T.ink, 'right'); }
+    } else if (d.type === 'hline') seg(0, A[1], this.W, A[1]);          // its price stands on the axis
     else if (d.type === 'rect') {
       const x = Math.min(A[0], B[0]), y = Math.min(A[1], B[1]), w = Math.abs(B[0] - A[0]), h = Math.abs(B[1] - A[1]);
       g.globalAlpha = 0.14; g.fillStyle = col; g.fillRect(x, y, w, h); g.globalAlpha = 1; g.lineWidth = active ? 2 : 1.4; g.strokeRect(x, y, w, h);
@@ -877,8 +990,8 @@ export class Chart {
       const i0 = clamp(Math.round(this.indexOf(Math.min(d.pts[0].t, d.pts[1].t))), 0, this.bars.n - 1), i1 = clamp(Math.round(this.indexOf(Math.max(d.pts[0].t, d.pts[1].t))), 0, this.bars.n - 1);
       const x0 = this.x(i0) - this.bw / 2, x1 = this.x(i1) + this.bw / 2;
       g.fillStyle = T.vp; g.globalAlpha = active ? 0.12 : 0.06; g.fillRect(x0, 0, x1 - x0, this.mainH); g.globalAlpha = 1;
-      const P = this.profile(i0, i1, this.rowStep(clamp(this.mainH / 6.5, 30, 110)));
-      if (P) this.profileRows(g, P, x0, Math.max(40, (x1 - x0) * 0.6), 1, true);
+      const P = this.profile(i0, i1, this.rows(i0, i1, 6.5));
+      if (P) { const m = { P, x0, x1, more: 100 }; this.profileRows(g, P, x0, Math.max(40, (x1 - x0) * 0.6), 1); this.profileLines(g, m); this.profileWords(g, m, this.words); }
     } else if (d.type === 'pos') {
       const C = this.pt(d.pts[2]), x0 = Math.min(A[0], B[0]), x1 = Math.max(A[0], B[0], x0 + 60);
       const e = d.pts[0].p, tg = d.pts[1].p, st = d.pts[2].p;
@@ -886,9 +999,9 @@ export class Chart {
       g.fillStyle = T.down; g.fillRect(x0, Math.min(A[1], C[1]), x1 - x0, Math.abs(C[1] - A[1])); g.globalAlpha = 1;
       g.strokeStyle = T.ink; g.lineWidth = 1.4; seg(x0, A[1], x1, A[1]);
       const rr = Math.abs(tg - e) / Math.max(1e-9, Math.abs(e - st)), up = tg > e ? -1 : 1;
-      text(`Target ${fmtPrice(tg, dec)}  ${fmtPct((tg / e - 1) * 100)}`, x0 + 6, B[1] + up * 11);
+      text(`Target ${fmtPrice(tg, dec)}  ${fmtPct((tg - e) / Math.abs(e) * 100)}`, x0 + 6, B[1] + up * 11);
       text(`Entry ${fmtPrice(e, dec)}   Reward to risk ${rr.toFixed(2)}`, x0 + 6, A[1] + (up < 0 ? -10 : 10));
-      text(`Stop ${fmtPrice(st, dec)}  ${fmtPct((st / e - 1) * 100)}`, x0 + 6, C[1] - up * 11);
+      text(`Stop ${fmtPrice(st, dec)}  ${fmtPct((st - e) / Math.abs(e) * 100)}`, x0 + 6, C[1] - up * 11);
     }
     if (active && d.type !== 'pending') for (const p of d.pts) {
       const [x, y] = this.pt(p), yy = d.type === 'vpr' ? this.mainH / 2 : y, xx = d.type === 'hline' ? this.W * 0.5 : x;
@@ -1135,7 +1248,7 @@ export class Chart {
   }
 
   awayFromLatest() { return this.bars ? this.x(this.bars.n - 1) > this.W + this.bw : false; }
-  latest() { if (!this.bars) return; const span = this.W / this.bw, to = this.bars.n - 1 + Math.max(3, span * (this.o.vp === 'visible' ? 0.13 : 0.06)); this.fit(to - span, to); }
+  latest() { if (!this.bars) return; const span = this.W / this.bw, to = this.bars.n - 1 + this.air(span); this.fit(to - span, to); }
 
   /** Zoom the prices around a height: not finer than a few ticks, and not so wide that the candles turn into a line. */
   scaleY(f, y) {
