@@ -29,12 +29,8 @@ async function yahoo(path) {
   }
 }
 
-const dayFmt = new Map();
-function dateIn(tz, t) {
-  let f = dayFmt.get(tz);
-  if (!f) dayFmt.set(tz, f = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }));
-  return f.format(new Date(t * 1000));
-}
+/** The local date of a moment. */
+const dateIn = (tz, t) => new Date((t + tzOffset(tz, t)) * 1000).toISOString().slice(0, 10);
 
 // ---------------------------------------------------------------- bars
 

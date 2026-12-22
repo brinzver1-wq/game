@@ -76,7 +76,7 @@ export class Panel {
   brief() {
     const { sym, note } = this.d, b = note?.brief;
     if (!b) return h('p', { class: 'mute pad', text: note === null ? `There is no briefing for ${sym.name} yet.` : 'Loading the briefing…' });
-    const today = new Date().toLocaleDateString('en-CA'), next = b.next.filter(n => n.d >= today);
+    const now = new Date(), today = new Date(now - now.getTimezoneOffset() * 6e4).toISOString().slice(0, 10), next = b.next.filter(n => n.d >= today);
     return [
       this.head(`${sym.name} briefing`, b.at, 'brief'), this.status('brief'),
       h('p', { class: 'lead', text: b.bottom }),

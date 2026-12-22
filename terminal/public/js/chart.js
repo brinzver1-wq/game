@@ -970,6 +970,17 @@ export class Chart {
       this.zoomBy(Math.exp(-clamp(dy, -160, 160) * (e.ctrlKey ? 0.011 : 0.0021)), Math.min(z, this.W));
     }, { passive: false });
 
+    // Safari reports a trackpad pinch through its own events. On a touch screen the pointers below do the work.
+    let scale = 1;
+    el.addEventListener('gesturestart', e => { e.preventDefault(); scale = 1; });
+    el.addEventListener('gesturechange', e => {
+      e.preventDefault();
+      if (!this.bars || this.pointers.size || !(e.scale > 0)) return;
+      const [x] = at(e);
+      this.zoomBy(e.scale / scale, Math.min(this.zoom && Math.abs(this.zoom.x - x) < 6 ? this.zoom.x : x, this.W)); scale = e.scale;
+    });
+    el.addEventListener('gestureend', e => e.preventDefault());
+
     el.addEventListener('pointerdown', e => {
       if (!this.bars || (e.button && e.button !== 1)) return;
       this.host.focus({ preventScroll: true });
