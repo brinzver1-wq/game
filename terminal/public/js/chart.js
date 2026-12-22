@@ -588,7 +588,7 @@ export class Chart {
   profileLabels(g, P, x0, w, dir) {
     const T = this.theme, wide = Math.abs(w) > 110;
     this.font(g, 12, 700); g.textBaseline = 'middle';
-    const mid = this.y(P.poc);
+    const mid = this.y(P.poc), top = (this.top || 0) + 10;
     for (const [p, name] of [[P.vah, 'VAH'], [P.val, 'VAL'], [P.poc, 'POC']]) {
       const y = this.y(p); if (y < 6 || y > this.mainH - 6) continue;
       const len = dir * w;
@@ -598,7 +598,8 @@ export class Chart {
       if (!wide) continue;
       const text = name + ' ' + fmtPrice(p, this.sym.dec), tw = g.measureText(text).width;
       const tx = dir > 0 ? x0 + w + 6 : x0 - w - tw - 6;
-      const ty = name === 'VAH' ? Math.min(y, mid - 18) : name === 'VAL' ? Math.max(y, mid + 18) : y;      // keep clear of the POC label
+      let ty = name === 'VAH' ? Math.min(y, mid - 18) : name === 'VAL' ? Math.max(y, mid + 18) : y;        // keep clear of the POC label
+      if (ty < top) { if (top - y > 14 || (name === 'VAH' && mid - top < 18)) continue; ty = top; }        // and of the legend
       g.fillStyle = T.bg; g.globalAlpha = 0.86; g.fillRect(tx - 4, ty - 9, tw + 8, 18); g.globalAlpha = 1;
       g.fillStyle = name === 'POC' ? T.ink : T.mute; g.textAlign = 'left';
       g.fillText(text, tx, ty + 0.5);
@@ -713,16 +714,17 @@ export class Chart {
   drawLevels(g, snap, s1) {
     const T = this.theme;
     this.font(g, 11, 600); g.textBaseline = 'bottom'; g.textAlign = 'left';
-    const used = [];
+    const used = [], now = this.y(this.bars.c[this.bars.n - 1]), top = this.top || 0;
     for (const l of this.levels) {
-      const y = this.y(l.p); if (y < 2 || y > this.mainH - 2) continue;
+      const y = this.y(l.p); if (y < top || y > this.mainH - 2) continue;
       g.fillStyle = T.mute; g.globalAlpha = 0.6;
       for (let x = 0; x < this.W; x += 9) g.fillRect(x, snap(y), 5, s1);
       g.globalAlpha = 1;
-      if (y < (this.top || 0) + 14 || used.some(u => Math.abs(u - y) < 14)) continue;
-      used.push(y);
+      const at = y - 14 < top || (now < y && y - now < 16) ? y + 15 : y - 2;           // under its line when the legend or the price line would touch the words
+      if (at > this.mainH - 2 || used.some(u => Math.abs(u - at) < 14)) continue;
+      used.push(at);
       const s = l.label + '  ' + fmtPrice(l.p, this.sym.dec);
-      g.lineWidth = 3; g.strokeStyle = T.bg; g.strokeText(s, 10, y - 2); g.fillStyle = T.mute; g.fillText(s, 10, y - 2);
+      g.lineWidth = 3; g.strokeStyle = T.bg; g.strokeText(s, 10, at); g.fillStyle = T.mute; g.fillText(s, 10, at);
     }
   }
 

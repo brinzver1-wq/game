@@ -49,6 +49,7 @@ export function trend(s) {
   if (!below.length) return 'Above all four averages: the trend is up on every horizon.';
   if (!above.length) return 'Below all four averages: the trend is down on every horizon.';
   const long = s.last > e[200], short = s.last > e[20];
+  if (Math.abs(s.last / e[200] - 1) < 0.0025) return `At the 200-day average, the line between a long uptrend and a long downtrend. The short-term trend is ${short ? 'up' : 'down'}.`;
   if (long && !short) return 'A pullback inside a longer uptrend: above the 200-day average, below the 20-day.';
   if (!long && short) return 'A bounce inside a longer downtrend: above the 20-day average, still below the 200-day.';
   return `Mixed: above the ${list(above)}-day, below the ${list(below)}-day.`;
