@@ -106,9 +106,9 @@ export class Chart {
     this.derive();
     if (keep === 'view' && sameSeries) {
       // Follow new bars only if the newest one was on screen.
-      if (gap > -2) this.ri += bars.n - oldN;
+      if (gap > -2) { this.ri += bars.n - oldN; if (this.act?.k === 'pan') this.act.ri += bars.n - oldN; }
     } else {
-      this.vel = 0; this.zoom = null; this.glide = null;
+      this.vel = 0; this.zoom = null; this.glide = null; this.act = null; this.pinch = null;
       this.auto = true;
       if (keep === 'zoom' && old && this.bw >= 2 && !this.o.proj) this.ri = bars.n - 1 + clamp(gap, 2, this.W / this.bw * 0.4);
       else {
@@ -933,6 +933,8 @@ export class Chart {
   }
 
   save() { this.hooks.onDraw?.(this.draws); }
+  /** A drag whose object is gone: another symbol came in, or Escape or undo was pressed meanwhile. */
+  lost(A) { return (A.k === 'edit' && !this.sel) || (A.k === 'draw' && !this.pending) || (A.k === 'measure' && !this.measure); }
   remember() { this.undoStack.push(JSON.stringify(this.draws)); if (this.undoStack.length > 60) this.undoStack.shift(); this.redoStack = []; }
   undo() { if (!this.undoStack.length) return; this.redoStack.push(JSON.stringify(this.draws)); this.draws = JSON.parse(this.undoStack.pop()); this.sel = null; this.hooks.onSelect?.(null); this.save(); this.touch(2); }
   redo() { if (!this.redoStack.length) return; this.undoStack.push(JSON.stringify(this.draws)); this.draws = JSON.parse(this.redoStack.pop()); this.sel = null; this.hooks.onSelect?.(null); this.save(); this.touch(2); }
@@ -1013,6 +1015,7 @@ export class Chart {
         if (e.pointerType === 'mouse') this.hover(x, y);
         return;
       }
+      if (this.lost(A)) { this.act = null; return; }
       if (A.k === 'pan') {
         const dx = x - A.x, dy = y - A.y;
         if (!A.moved && Math.hypot(dx, dy) < (this.coarse ? 7 : 3)) return;
@@ -1053,7 +1056,7 @@ export class Chart {
         return;
       }
       const A = this.act; this.act = null;
-      if (!A) return;
+      if (!A || this.lost(A)) return;
       if (A.k === 'pan') {
         this.cursor();
         const tr = A.trail, first = tr.find(p => e.timeStamp - p[0] < 90);
