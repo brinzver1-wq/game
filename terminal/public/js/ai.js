@@ -5,7 +5,7 @@ import { LIVE } from './data.js';
 
 let sample = null, web = false;
 
-/** Resolves true when this view can ask Claude with web search. */
+/** Resolves true when this view can ask Claude. Whether it can also search the web is a separate answer: see canSearch. */
 export async function ready() {
   if (LIVE) {
     const r = await fetch('api/claude').then(x => x.json()).catch(() => null);
@@ -15,10 +15,11 @@ export async function ready() {
   try {
     sample = await window.claude?.use?.('sample');
     web = !!(sample && (await sample.limits()).webSearch);
-  } catch { sample = null; web = false; }
-  return web;
+  } catch { web = false; }
+  return !!sample;
 }
 export const canSearch = () => web;
+export const canAsk = () => !!sample;
 
 /** The local version asks through Claude Code on the same computer. Same calls, same answers. */
 async function viaServer(prompt, { signal } = {}) {
@@ -123,27 +124,40 @@ Exactly 20 picks, most important first. "above" is the price that confirms the i
   return cleanWeek(r, list);
 }
 
-export async function ask(sym, f, note, q, { signal, onText } = {}) {
-  const r = await sample(`${facts(sym, f)}
+const PAGE_RULES = `Rules:
+- You cannot search the web here. Answer only from the figures and texts above. If they do not hold the answer, say so in one sentence.
+- Plain English, short sentences, exact numbers. No hype, no advice to buy or sell.
+- If the company is Anthropic (ANT), stay strictly with the published facts above: Claude is made by Anthropic.`;
+
+export async function ask(sym, f, note, q, opt = {}) {
+  const { signal, onText } = opt, search = web;
+  try {
+    const r = await sample(`${facts(sym, f)}
 
 What the page already says about it:
-${JSON.stringify(note).slice(0, 6000)}
+${JSON.stringify(note).slice(0, 16000)}
 
 The reader asks: ${q}
 
-${RULES}
-Answer in at most 150 words of plain text, no headings, no markdown. Start with the answer.`, { webSearch: true, cache: false, signal, onText });
-  return { text: r.text, sources: (r.sources || []).filter(s => /^https:\/\//.test(s.url)).slice(0, 6) };
+${search ? RULES : PAGE_RULES}
+Answer in at most 150 words of plain text, no headings, no markdown. Start with the answer.`, { ...(search && { webSearch: true }), cache: false, signal, onText });
+    return { text: r.text, sources: (r.sources || []).filter(s => /^https:\/\//.test(s.url)).slice(0, 6) };
+  } catch (e) {
+    if (!search || e?.code !== 'web_search_unavailable') throw e;
+    web = false;                      // searching was refused: the page's own texts can still answer
+    return ask(sym, f, note, q, opt);
+  }
 }
 
-/** What to tell the reader when a call fails. */
-export function explain(e) {
+/** What to tell the reader when a call fails. A failed update adds that the saved text is still there. */
+export function explain(e, kept = ' The saved version stays as it is.') {
   switch (e?.code) {
     case 'cancelled': case 'aborted': return '';
-    case 'not_granted': return 'Claude was not given permission to answer here. The saved version stays as it is.';
-    case 'rate_limited': return 'You have reached your usage limit for now. Try again later.';
-    case 'invalid_json': case 'bad_answer': return 'Claude’s answer came back incomplete, so the saved version stays. Try once more.';
-    default: return e?.name === 'AbortError' ? '' : 'That did not work, so the saved version stays. Try again in a minute.';
+    case 'not_granted': return 'Claude was not given permission to answer here.' + kept;
+    case 'web_search_unavailable': return 'Claude may not search the web in this view.' + kept;
+    case 'rate_limited': return 'You have reached your usage limit for now. Try again later.' + kept;
+    case 'invalid_json': case 'bad_answer': return 'Claude’s answer came back incomplete. Try once more.' + kept;
+    default: return e?.name === 'AbortError' ? '' : 'That did not work. Try again in a minute.' + kept;
   }
 }
 

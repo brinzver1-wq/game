@@ -91,7 +91,7 @@ export class Panel {
           h('div', { class: 'n-meta' }, h('time', { datetime: n.d, text: dateLabel(n.d) }), h('span', { class: 'imp i' + n.imp }, icon(ic), word)),
           h('p', { class: 'n-h', text: n.h }), h('p', { class: 'n-why', text: n.why }), out(n.url, n.src || host(n.url), 'n-src'));
       }))),
-      this.hooks.ai() && this.askBox(sym),
+      this.hooks.asks() && this.askBox(sym),
     ];
   }
 
@@ -100,6 +100,7 @@ export class Panel {
     const input = h('input', { id: 'ask-input', name: 'ask', type: 'text', autocomplete: 'off', placeholder: `Why did ${sym.s} move today?`, maxlength: 300, value: this.typed.get(sym.s), oninput: e => this.typed.set(sym.s, e.target.value) });
     return h('section', { class: 'ask' }, h('h3', null, h('label', { for: 'ask-input', text: `Ask about ${sym.name}` })),
       h('form', { onsubmit: e => { e.preventDefault(); const q = input.value.trim(); if (q) { this.typed.delete(sym.s); this.hooks.ask(q); } } }, input, a?.stop ? h('button', { class: 'btn', type: 'button', onclick: () => a.stop() }, 'Stop') : h('button', { class: 'btn solid', type: 'submit' }, 'Ask')),
+      !this.hooks.ai() && h('p', { class: 'mute', text: 'Claude answers from this page here. Web search is not available in this view.' }),
       a && h('div', { class: 'answer', 'aria-live': 'polite' }, h('p', { class: 'q', text: a.q }), this.answerEl = h('p', { text: a.text || 'Thinking…' }),
         a.sources?.length > 0 && h('p', { class: 'mute srcs' }, 'Sources: ', a.sources.map((s, i) => [i ? ', ' : '', out(s.url, host(s.url))]))));
   }

@@ -291,7 +291,7 @@ const jobKey = kind => `${cur().s}|${kind}`;
 function makePanel() {
   panel = new Panel(el.side, {
     tab: k => { S.tab = k; if (narrow.matches && (k === 'brief' || k === 'proj')) S.mob = k; remember(); paintBar(); drawPanel(); },
-    ai: () => AI.canSearch(),
+    ai: () => AI.canSearch(), asks: () => AI.canAsk(),
     job: kind => jobs.get(jobKey(kind)),
     message: kind => messages.get(jobKey(kind)),
     refresh: refreshNote, ask: askClaude,
@@ -383,9 +383,9 @@ async function askClaude(q) {
   panel.asked.set(sym.s, a); drawPanel();
   try {
     const f = await factText(sym), n = note(sym.s);
-    const r = await AI.ask(sym, f, { briefing: n?.brief && { bottom: n.brief.bottom, news: n.brief.news.map(x => [x.d, x.h]) }, projections: n?.proj }, q, { signal: ctl.signal, onText: ({ text }) => { a.text = text; if (panel.answerEl?.isConnected && cur() === sym) panel.answerEl.textContent = text; } });
+    const r = await AI.ask(sym, f, { briefing: n?.brief && { bottom: n.brief.bottom, points: n.brief.points, news: n.brief.news.map(x => [x.d, x.h, x.why]), next: n.brief.next }, projections: n?.proj, thisWeek: pickOf(sym.s) }, q, { signal: ctl.signal, onText: ({ text }) => { a.text = text; if (panel.answerEl?.isConnected && cur() === sym) panel.answerEl.textContent = text; } });
     a.text = r.text; a.sources = r.sources;
-  } catch (e) { a.text = a.text || AI.explain(e) || 'Stopped.'; }
+  } catch (e) { a.text = a.text || AI.explain(e, '') || 'Stopped.'; }
   a.stop = null;
   if (cur() === sym) drawPanel();
 }
