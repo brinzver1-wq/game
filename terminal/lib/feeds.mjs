@@ -52,23 +52,69 @@ export async function bars(id, base, tail = false) {
   const rows = tidy(r, sym, base);
   // No volume, or none that can be trusted: for crypto it is only the change of a 24-hour total, so hours don't add up to days.
   if (sym.byTime && (base !== '1d' || sym.dry)) for (const b of rows) b[5] = 0;
+  const gauge = sym.type === 'index' && sym.dry;
   if (base === '1d') {
-    const fix = { future: mend, currency: closed }[sym.type];
-    return fix ? fix(rows, fromHours(sym, await bars(id, '1h', tail && 'month').catch(() => []))) : rows;
+    const fix = gauge ? steady : { future: mend, currency: closed }[sym.type];
+    const out = fix ? fix(rows, fromHours(sym, await bars(id, '1h', tail && 'month').catch(() => []))) : rows;
+    return sym.type === 'future' ? settled(out, rows, sym) : out;
   }
-  return sym.type === 'stock' ? weigh(rows, sym, r, base === '1h' && await bars(id, '5m', true).catch(() => [])) : rows;
+  if (gauge) return steady(rows);
+  if (sym.type !== 'stock') return rows;
+  const [days, fine] = await Promise.all([kept(id, '1d', 600e3), base === '1h' && (tail ? bars(id, '5m', true).catch(() => []) : kept(id, '5m', 15e3))]);
+  return inside(weigh(rows, sym, r, fine, days), sym, days);
 }
 
-/** Yahoo's intraday share volume has two faults that would bend the volume profile and VWAP: before a split it is
- *  still counted in old shares, and now and then a bar holds the day's running total instead of its own volume.
- *  Hourly bars also take the five-minute bars of the last session. */
-export function weigh(rows, sym, { meta, events }, fine) {
-  for (const x of Object.values(events?.splits || {})) for (const b of rows) if (b[0] < x.date) b[5] *= x.numerator / x.denominator;
-  const days = new Map();
+const keep = new Map();
+/** Bars that help to repair others, kept for a moment: finished days don't change. */
+function kept(id, base, ms) {
+  const k = id + base; let x = keep.get(k);
+  if (!x || Date.now() - x.at > ms) keep.set(k, x = { at: Date.now(), rows: bars(id, base).catch(() => { keep.delete(k); return []; }) });
+  return x.rows;
+}
+/** Now and then an intraday bar holds a price from outside the session: a trade after the bell on a short day, or a
+ *  misprint. The daily bar knows the true range of a finished day. */
+export function inside(rows, sym, days) {
+  const D = new Map(days.map(d => [d[0], d])), at = rows.map(b => dateIn(sym.tz, b[0])), ends = new Map(rows.map((b, i) => [at[i], b[4]]));
+  D.delete(dateIn(sym.tz, Date.now() / 1000));                              // today is still moving
+  const off = [...ends].filter(([k, c]) => D.has(k) && Math.abs(c / D.get(k)[4] - 1) > 0.02);
+  if (off.length > ends.size * 0.05) return rows;                           // counted in other units, for example after a split
+  return rows.filter((b, i) => {
+    const d = D.get(at[i]); if (!d) return true;
+    if (b[3] > d[2] * 1.005 || b[2] < d[3] * 0.995) return false;
+    for (let j = 1; j < 5; j++) b[j] = Math.min(d[2], Math.max(d[3], b[j]));
+    return true;
+  });
+}
+/** Volatility and yields have no trades, so one wrong quote shows up as a long spike down that is gone a moment later.
+ *  A day goes by its hours, because on wild days a deep low can be real. Some days also stop in the morning. */
+function steady(rows, S) {
+  for (const b of rows) {
+    const x = S?.get(b[0]), low = S ? x?.[3] : Math.min(b[1], b[4]);
+    if (b[3] < low * (S ? 0.95 : 0.8)) b[3] = low;
+    if (x && (x[4] > b[2] || x[4] < b[3]) && Math.abs(x[4] / b[4] - 1) > 0.03) { b[2] = Math.max(b[2], x[2]); b[3] = Math.min(b[3], x[3]); b[4] = x[4]; }
+  }
+  return rows;
+}
+
+/** Yahoo's intraday share volume has three faults that would bend the volume profile and VWAP: on some days all of it
+ *  is doubled, before a split it is still counted in old shares, and now and then a bar holds the day's running total
+ *  instead of its own volume. Where there are five-minute bars, an hour is what they add up to. */
+export function weigh(rows, sym, { meta, events }, fine, daily = []) {
+  const days = new Map(), whole = new Map(daily.map(d => [d[0], d[5]]));
   for (const b of rows) { const k = dateIn(sym.tz, b[0]); if (days.has(k)) days.get(k).push(b); else days.set(k, [b]); }
+  // Doubled numbers are all even, and a dozen of them in a row is no chance. Hours show it by adding up to more than the
+  // day, and there the last one is correct.
+  for (const [k, d] of days) {
+    const v = d.map(b => b[5]).filter(Boolean);
+    if (fine ? v.reduce((s, x) => s + x, 0) > whole.get(k) * 1.02 : v.length > 11 && v.every(x => x % 2 === 0)) for (const b of fine ? d.slice(0, -1) : d) b[5] /= 2;
+  }
+  for (const x of Object.values(events?.splits || {})) for (const b of rows) if (b[0] < x.date) b[5] *= x.numerator / x.denominator;
   for (const d of days.values()) (fine ? hours : steps)(d);
-  if (fine) for (const b of rows.slice(-8)) { const own = fine.filter(f => f[0] >= b[0] && f[0] < b[0] + 3600); if (own.length) b[5] = own.reduce((s, f) => s + f[5], 0); }
-  else {
+  if (fine) {
+    const own = new Map(); let i = 0;
+    for (const f of fine) { while (rows[i + 1]?.[0] <= f[0]) i++; if (rows[i] && f[0] >= rows[i][0] && f[0] < rows[i][0] + 3600) own.set(i, (own.get(i) || 0) + f[5]); }
+    for (const [k, v] of own) if (v) rows[k][5] = v;
+  } else {
     // The bars of today can't add up to more than was traded so far. What is left over sits in the biggest one, usually the opening.
     const d = days.get(dateIn(sym.tz, meta.regularMarketTime)) || [], over = d.reduce((s, b) => s + b[5], 0) - meta.regularMarketVolume;
     if (over > meta.regularMarketVolume * 0.03) { const top = d.reduce((a, b) => (b[5] > a[5] ? b : a)); top[5] = Math.max(0, top[5] - over); }
@@ -110,6 +156,16 @@ function mend(days, S) {
     if (off.every(v => v > 0.0025) || off.every(v => v < -0.0025)) return x.slice(0, 6);
     return r[5] === days[i - 1]?.[5] ? [...r.slice(0, 5), x[5]] : r;      // the volume is sometimes a copy of the day before
   });
+}
+
+/** A day taken from the hours ends with its last trade. Today's change counts from the official settlement, which comes
+ *  with the quote. */
+async function settled(days, raw, sym) {
+  if (days.slice(-3).every(r => raw.includes(r))) return days;
+  const m = [...await lines([sym], '1d').catch(() => [])][0]?.[1].m, c = m?.previousClose;
+  const i = m ? days.findLastIndex(r => r[0] < dayOf(sym, m.regularMarketTime)) : -1, r = days[i];
+  if (r && !raw.includes(r) && c > r[3] * 0.995 && c < r[2] * 1.005) days[i] = [r[0], r[1], Math.max(r[2], c), Math.min(r[3], c), c, r[5]];
+  return days;
 }
 
 /** Yahoo's daily currency bars repeat the open as the close, and a few days of 2008 hold prices of another month.
@@ -193,14 +249,17 @@ export function thin(a, n) { if (a.length <= n) return a; const out = []; for (l
 
 export async function news(id) {
   const sym = BY_ID.get(id); if (!sym) throw new Error('Unknown symbol');
-  const q = sym.ask || (sym.type === 'stock' && !sym.isin ? sym.y : sym.short || sym.name);
-  const j = await yahoo(`/v1/finance/search?q=${encodeURIComponent(q)}&newsCount=10&quotesCount=0&enableFuzzyQuery=false`);
-  return (j.news || []).filter(n => /^https:/.test(n.link)).map(n => ({ h: n.title, src: n.publisher, url: n.link, t: n.providerPublishTime })).sort((a, b) => b.t - a.t).slice(0, 8);
+  const words = [sym.ask || (sym.type === 'stock' && !sym.isin ? sym.y : sym.short || sym.name), sym.ask && sym.y, sym.short || sym.name];
+  for (const q of new Set(words.filter(Boolean))) {
+    const j = await yahoo(`/v1/finance/search?q=${encodeURIComponent(q)}&newsCount=10&quotesCount=0&enableFuzzyQuery=false`), list = (j.news || []).filter(n => /^https:/.test(n.link));
+    if (list.length) return list.map(n => ({ h: n.title, src: n.publisher, url: n.link, t: n.providerPublishTime })).sort((a, b) => b.t - a.t).slice(0, 8);
+  }
+  return [];
 }
 
 // ---------------------------------------------------------------- company facts, from filings
 
-const FIELDS = { sh: 'quarterlyOrdinarySharesNumber', rev: 'trailingOperatingRevenue', op: 'trailingOperatingIncome', ni: 'trailingNormalizedIncome', net: 'trailingNetIncome', fcf: 'trailingFreeCashFlow', cash: 'quarterlyCashCashEquivalentsAndShortTermInvestments', cash2: 'quarterlyCashAndCashEquivalents', debt: 'quarterlyTotalDebt', q: 'quarterlyOperatingRevenue' };
+const FIELDS = { sh: 'quarterlyOrdinarySharesNumber', rev: 'trailingOperatingRevenue', op: 'trailingOperatingIncome', ni: 'trailingNormalizedIncome', net: 'trailingNetIncome', com: 'trailingDilutedNIAvailtoComStockholders', fcf: 'trailingFreeCashFlow', cash: 'quarterlyCashCashEquivalentsAndShortTermInvestments', cash2: 'quarterlyCashAndCashEquivalents', debt: 'quarterlyTotalDebt', q: 'quarterlyOperatingRevenue' };
 /** Shares, sales, profit, cash and debt, turned into the currency the price is quoted in with rate(). */
 export async function facts(id, rate = async () => 1) {
   const sym = BY_ID.get(id); if (!sym || sym.type !== 'stock') return null;
@@ -214,7 +273,7 @@ export async function facts(id, rate = async () => 1) {
   // The share count is from the last filing: apply any split since then.
   let sh = last('sh'); const on = Date.parse(got[FIELDS.sh]?.at(-1)?.[0]) / 1000;
   for (const x of Object.values(c.chart?.result?.[0]?.events?.splits || {})) if (x.date > on) sh *= x.numerator / x.denominator;
-  return { at, sh: sh && Math.round(sh / (sym.adr || 1)), rev: m(last('rev')), op: m(last('op')), ni: m(last('ni') ?? last('net')), fcf: m(last('fcf')), cash: m(last('cash') ?? last('cash2')), debt: m(last('debt')), grow: ago ? +((n[1] / ago[1] - 1) * 100).toFixed(1) : undefined, growAt: ago ? n[0] : undefined };
+  return { at, sh: sh && Math.round(sh / (sym.adr || 1)), rev: m(last('rev')), op: m(last('op')), ni: m((sym.common ? last('com') : undefined) ?? last('ni') ?? last('net')), fcf: m(last('fcf')), cash: m(last('cash') ?? last('cash2')), debt: m(last('debt')), grow: ago ? +((n[1] / ago[1] - 1) * 100).toFixed(1) : undefined, growAt: ago ? n[0] : undefined };
 }
 /** One unit of `cur` in `to`. */
 export async function fx(cur, to) {

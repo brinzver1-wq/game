@@ -136,7 +136,7 @@ export class Panel {
       P.flip && h('section', null, h('h3', { text: 'What would change this view' }), h('p', { text: P.flip })),
       P.src?.length > 0 && h('p', { class: 'mute srcs' }, 'Sources: ', P.src.map((s, i) => [i ? ', ' : '', out(s.url, s.t)])),
       h('details', { open: this.how, ontoggle: e => { this.how = e.currentTarget.open; } }, h('summary', { id: 'how', text: 'How these numbers are built' }),
-        h('p', { text: `${names[0]} and ${names[2].toLowerCase()} start from how much this price really moves: one standard deviation of its daily returns, averaged over the last 60 days and the last year, scaled to each horizon. About two outcomes in three land inside such a range if the future is as jumpy as the past. A dated event can widen one side, and the text says so when it does.` }),
+        h('p', { text: P.how || `${names[0]} and ${names[2].toLowerCase()} start from how much this price really moves: one standard deviation of its daily returns, averaged over the last 60 days and the last year, scaled to each horizon. About two outcomes in three land inside such a range if the future is as jumpy as the past. A dated event can widen one side, and the text says so when it does.` }),
         h('p', { text: `Base starts from ${sym.type === 'stock' ? 'the analyst consensus, cut back because price targets usually run ahead of prices' : 'the published forecasts of banks and agencies'}, then adjusted for the trend and the levels on the chart. The chances are judgement, not a formula.` })),
     ];
   }

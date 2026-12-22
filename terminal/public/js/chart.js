@@ -416,7 +416,7 @@ export class Chart {
       const pxDec = this.mainH / ((this.b - this.a) / Math.LN10);
       const set = pxDec > 620 ? [1, 1.1, 1.2, 1.35, 1.5, 1.75, 2, 2.25, 2.5, 3, 3.5, 4, 4.5, 5, 6, 7, 8, 9]
         : pxDec > 330 ? [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8] : pxDec > 170 ? [1, 1.5, 2, 3, 5, 7] : pxDec > 100 ? [1, 2, 5] : pxDec > 60 ? [1, 3] : [1];
-      for (let e = Math.floor(Math.log10(lo)); e <= Math.ceil(Math.log10(hi)); e++) for (const m of set) { const p = m * Math.pow(10, e); if (p >= lo && p <= hi) out.push(p); }
+      for (let e = Math.floor(Math.log10(Math.max(lo, hi * 1e-30))); e <= Math.ceil(Math.log10(hi)); e++) for (const m of set) { const p = m * Math.pow(10, e); if (p >= lo && p <= hi) out.push(p); }
       return out;
     }
     const step = niceStep((hi - lo) / Math.max(2, this.mainH / 52));
@@ -1041,7 +1041,7 @@ export class Chart {
         if (!A.moved && Math.hypot(dx, dy) < (this.coarse ? 7 : 3)) return;
         A.moved = true; clearTimeout(this.hold);
         this.ri = A.ri - dx / this.bw; this.limit();
-        if (!this.auto) { const k = dy / this.mainH * (A.b - A.a); this.a = A.a + k; this.b = A.b + k; }
+        if (!this.auto) { const k = dy / this.mainH * (A.b - A.a); this.a = A.a + k; this.b = A.b + k; this.holdY(); }
         A.trail.push([e.timeStamp, x]); if (A.trail.length > 8) A.trail.shift();
         if (!this.coarse) this.setCross(x, y);
         this.touch(3);
@@ -1135,11 +1135,21 @@ export class Chart {
   awayFromLatest() { return this.bars ? this.x(this.bars.n - 1) > this.W + this.bw : false; }
   latest() { if (!this.bars) return; const span = this.W / this.bw, to = this.bars.n - 1 + Math.max(3, span * (this.o.vp === 'visible' ? 0.13 : 0.06)); this.fit(to - span, to); }
 
+  /** Zoom the prices around a height: not finer than a few ticks, and not so wide that the candles turn into a line. */
   scaleY(f, y) {
-    const c = this.b - y / this.mainH * (this.b - this.a);
+    const r = this.range(), s = this.b - this.a, c = this.b - y / this.mainH * s;
+    if (r) { const R = r.b - r.a; f = clamp(s * f, R / 400, this.o.log ? Math.min(R * 40, 60) : R * 40) / s; }
     this.a = c + (this.a - c) * f; this.b = c + (this.b - c) * f;
+    this.holdY(r);
     if (this.auto) { this.auto = false; this.hooks.onAuto?.(false); }
     this.touch(3);
+  }
+
+  /** Prices can be pushed to the edge of the chart, but not out of reach. */
+  holdY(r = this.range()) {
+    if (!r) return;
+    const m = (this.a + this.b) / 2, s = (this.b - this.a) / 2, k = clamp(m, r.a - s * 0.9, r.b + s * 0.9) - m;
+    this.a += k; this.b += k;
   }
 
   startPinch() {

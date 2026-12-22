@@ -1,6 +1,6 @@
 # Trading terminal
 
-Interactive charts for 36 instruments (NQ, S&P 500, gold, NVIDIA, Krka, the large Nasdaq companies and AI stocks), each with a news briefing, price projections and key numbers, plus a list of 20 names to watch this week.
+Interactive charts for 86 instruments, each with a news briefing, price projections and key numbers, plus a list of 20 names to watch this week. The list holds NQ, S&P 500, gold, NVIDIA and Krka, twelve more markets (Dow, Russell 2000, DAX, volatility, the 10-year yield, dollar, euro, oil, silver, copper, bitcoin, ether) and the most traded US stocks in groups: AI chips, storage, AI cloud and software, finance, health, consumer, industry and energy.
 
 It has no dependencies and no build step.
 
@@ -18,7 +18,8 @@ Then open http://localhost:4600. Prices refresh every 10 seconds. On the very fi
 | What | How fresh |
 |---|---|
 | US stocks | live, including pre-market and after hours |
-| NQ, ES, gold futures | about 10 minutes behind |
+| Futures (NQ, ES, gold, oil …), DAX, VIX | about 10 to 15 minutes behind |
+| Bitcoin, ether, currencies | live, around the clock |
 | Krka (Ljubljana) | every trade the exchange publishes; daily bars since 2018 |
 
 If [Claude Code](https://claude.com/claude-code) is installed on the same computer, "Update with Claude" rewrites a briefing, the projections or the weekly list from today's news. Updates are kept in your browser. Without it, everything else still works.
@@ -47,7 +48,8 @@ To open the terminal from another device in your home network, start it with `HO
 
 - **Averages** are exponential (9, 20, 100, 200), calculated on the timeframe you are looking at.
 - **15m and 30m** bars are built from 5-minute bars, **4h** from hourly bars, **weekly, monthly and yearly** from daily bars.
-- **Volume profile** spreads the volume of finer bars over their price range. POC is the price with the most volume, the value area holds 70%.
+- **Volume profile** spreads the volume of finer bars over their price range. POC is the price with the most volume, the value area holds 70%. Indexes, currencies and crypto have no reliable intraday volume at the source, so their profile counts the time spent at each price and says so.
+- **Prices are repaired where the source is wrong**: misprints outside the range of the day, doubled or added-up volume, days that mix two futures contracts. The rules are in `lib/feeds.mjs`.
 - **Projections**: bear and bull start from the volatility of the last 60 days and the last year. Base starts from the average analyst target, cut back, and adjusted for the trend and the levels. The chances are judgement. These are estimates, not advice.
 
 ## Where things are

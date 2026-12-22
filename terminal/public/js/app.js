@@ -241,8 +241,10 @@ function setLayout(n, quiet) {
 }
 function paintActive() {
   panes.forEach((p, i) => p.el.classList.toggle('active', panes.length > 1 && i === S.active));
-  paintBar(); paintTop(); paintList(); drawPanel(); route();
+  paintBar(); paintTop(); paintList(); drawPanel(); route(); reveal();
 }
+/** Bring the open symbol into view in the list. */
+const reveal = (block = 'nearest') => rows.get(cur().s)?.el.scrollIntoView({ block });
 
 function openSymbol(s) {
   const sym = BY_ID.get(s); if (!sym) return;
@@ -255,7 +257,7 @@ function openSymbol(s) {
   act().show(sym, P.tf);
   paintActive();
   fold(sym.group, false);
-  rows.get(s).el.scrollIntoView({ block: 'nearest' });
+  reveal();
 }
 function setTf(k) {
   const P = S.panes[S.active]; P.tf = k; remember();
@@ -281,6 +283,7 @@ function setMob(k) {
   S.view = 'chart'; S.mob = k; remember();
   if (k === 'brief' || k === 'proj') S.tab = k;
   paintBar(); drawPanel(); route();
+  if (k === 'list') reveal('center');
 }
 let routed = '';
 function route() {
@@ -478,7 +481,7 @@ function start(kept) {
   build(); makePanel();
   fromHash();
   setLayout(S.layout, true);
-  paintBar();
+  paintBar(); reveal('center');
   const levels = () => { for (const p of panes) if (p.sym) p.enrich(p.sym, p.tf, p.token); };
   loadQuotes().then(() => { drawPanel(); levels(); if (S.view === 'week') drawWeek(); if (LIVE) pull(); });
   getJson('data/facts.json').then(f => { if (f) { facts = f; if (S.tab === 'stats') drawPanel(); } });
