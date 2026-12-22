@@ -42,13 +42,47 @@ export async function bars(id, base, tail = false) {
   const now = Math.floor(Date.now() / 1000);
   const q = base === '5m' ? `interval=5m&range=${tail ? '1d' : '60d'}` : base === '1h' ? `interval=60m&range=${tail ? (tail === 'month' ? '1mo' : '5d') : '730d'}`
     : tail ? 'interval=1d&range=5d' : `interval=1d&period1=0&period2=${now}`;
-  const ask = q => yahoo(`/v8/finance/chart/${encodeURIComponent(sym.y)}?${q}&includePrePost=false`);
+  const ask = q => yahoo(`/v8/finance/chart/${encodeURIComponent(sym.y)}?${q}&includePrePost=false&events=split`);
   // 730d means trading days, about three years. A listing younger than that but older than two has to be asked by date.
   const j = await ask(q).catch(e => { if (base === '1h' && !tail && /HTTP 422/.test(e.message)) return ask(`interval=60m&period1=${now - 728 * 86400}&period2=${now}`); throw e; });
   const r = j.chart?.result?.[0];
   if (!r) throw new Error(`${id}: ${j.chart?.error?.description || 'no data'}`);
   const rows = tidy(r, sym, base);
-  return base === '1d' && sym.type === 'future' ? mend(sym, rows, await bars(id, '1h', tail && 'month').catch(() => [])) : rows;
+  if (base === '1d') return sym.type === 'future' ? mend(sym, rows, await bars(id, '1h', tail && 'month').catch(() => [])) : rows;
+  return sym.type === 'stock' ? weigh(rows, sym, r, base === '1h' && await bars(id, '5m', true).catch(() => [])) : rows;
+}
+
+/** Yahoo's intraday share volume has two faults that would bend the volume profile and VWAP: before a split it is
+ *  still counted in old shares, and now and then a bar holds the day's running total instead of its own volume.
+ *  Hourly bars also take the five-minute bars of the last session. */
+export function weigh(rows, sym, { meta, events }, fine) {
+  for (const x of Object.values(events?.splits || {})) for (const b of rows) if (b[0] < x.date) b[5] *= x.numerator / x.denominator;
+  const days = new Map();
+  for (const b of rows) { const k = dateIn(sym.tz, b[0]); if (days.has(k)) days.get(k).push(b); else days.set(k, [b]); }
+  for (const d of days.values()) (fine ? hours : steps)(d);
+  if (fine) for (const b of rows.slice(-8)) { const own = fine.filter(f => f[0] >= b[0] && f[0] < b[0] + 3600); if (own.length) b[5] = own.reduce((s, f) => s + f[5], 0); }
+  else {
+    // The bars of today can't add up to more than was traded so far. What is left over sits in the biggest one, usually the opening.
+    const d = days.get(dateIn(sym.tz, meta.regularMarketTime)) || [], over = d.reduce((s, b) => s + b[5], 0) - meta.regularMarketVolume;
+    if (over > meta.regularMarketVolume * 0.03) { const top = d.reduce((a, b) => (b[5] > a[5] ? b : a)); top[5] = Math.max(0, top[5] - over); }
+  }
+  return rows;
+}
+/** Five-minute bars: a running total is at least everything traded before it that day, and towers over the bars beside it. */
+function steps(d) {
+  let sum = 0;
+  d.forEach((b, i) => {
+    const v = b[5], next = d[i + 1]?.[5], near = [i > 1 ? d[i - 1][5] : 0, next < v * 0.97 ? next : 0].filter(x => x > 0), usual = near.reduce((s, x) => s + x, 0) / near.length;
+    if (i && v >= sum && v > usual * (i > 1 ? 5 : 4) && v - sum < sum * 0.3 + Math.max(...near) * 4) b[5] = Math.round(usual);
+    sum += b[5];
+  });
+}
+/** Hourly bars: one hour is empty and the next has the running total, so what the two traded together is known. */
+function hours(d) {
+  let sum = 0;
+  d.forEach((b, i) => {
+    if (i > 1 && b[5] >= sum && d[i - 1][5] < sum * 0.004) { const both = b[5] - sum; d[i - 1][5] += Math.round(both * 0.54); b[5] = Math.round(both * 0.46); sum += both; } else sum += b[5];
+  });
 }
 
 /** In the week a futures contract expires, Yahoo's daily bars stay with it (the last one stops at the 9:30

@@ -63,3 +63,5 @@ To open the terminal from another device in your home network, start it with `HO
 | `public/data/notes/` | briefings, projections and the weekly list as JSON |
 
 Prices come from Yahoo Finance and the Ljubljana Stock Exchange, company figures from filings via Yahoo Finance. Every news item links to its source.
+
+Yahoo’s intraday share volume has two known faults: now and then a bar holds the day’s running total instead of its own volume, and volume from before a stock split is counted in old shares. The terminal repairs both (`weigh` in `lib/feeds.mjs`), because they would distort the volume profile and VWAP.
