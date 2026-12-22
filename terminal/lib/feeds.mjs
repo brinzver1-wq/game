@@ -89,21 +89,39 @@ export const toCsv = rows => 't,o,h,l,c,v\n' + rows.map(r => `${r[0]},${num(r[1]
 
 // ---------------------------------------------------------------- quotes and headlines
 
-/** Last price, previous close, today's path and the price outside trading hours, for many symbols at once. */
+/** Last price, previous close, the recent path and the price outside trading hours, for many symbols at once. */
 export async function quotes(ids) {
   const all = ids.map(id => BY_ID.get(id)).filter(Boolean), list = all.filter(s => !s.isin), out = {};
   await Promise.all(all.filter(s => s.isin).map(async s => { const q = await ljseQuote(s, get).catch(() => null); if (q) out[s.s] = { p: q.p, pc: q.pc, t: q.t, spark: thin(q.path, 40) }; }));
   for (let i = 0; i < list.length; i += 15) {
-    const part = list.slice(i, i + 15);
-    const j = await yahoo(`/v7/finance/spark?symbols=${part.map(s => encodeURIComponent(s.y)).join(',')}&range=1d&interval=5m`);
-    for (const x of j.spark?.result || []) {
-      const s = part.find(p => p.y === x.symbol), r = x.response?.[0], m = r?.meta; if (!s || !m) continue;
-      const path = (r.indicators?.quote?.[0]?.close || []).filter(v => v > 0).map(v => +v.toFixed(4));
-      const q = out[s.s] = { p: m.regularMarketPrice, pc: m.previousClose ?? m.chartPreviousClose, t: m.regularMarketTime, spark: thin(path, 40) };
+    const part = list.slice(i, i + 15), [today] = await Promise.all([lines(part, '1d'), recall(part)]);
+    for (const [s, { m, rows }] of today) {
+      const q = out[s.s] = { p: m.regularMarketPrice, pc: m.previousClose ?? m.chartPreviousClose, t: m.regularMarketTime, spark: thin(path(s, rows), 40) };
       if (m.hasPrePostMarketData && m.fulldayPrice > 0 && m.fulldayPrice !== q.p && !open(m)) q.x = m.fulldayPrice;
     }
   }
   return out;
+}
+/** Five-minute closes of up to 15 symbols, as [time, close]. */
+async function lines(part, range) {
+  const j = await yahoo(`/v7/finance/spark?symbols=${part.map(s => encodeURIComponent(s.y)).join(',')}&range=${range}&interval=5m`), out = new Map();
+  for (const x of j.spark?.result || []) {
+    const s = part.find(p => p.y === x.symbol), r = x.response?.[0]; if (!s || !r?.meta) continue;
+    const C = r.indicators?.quote?.[0]?.close || [];
+    out.set(s, { m: r.meta, rows: (r.timestamp || []).map((t, i) => [t, C[i]]).filter(r => r[1] > 0).map(r => [r[0], +r[1].toFixed(4)]) });
+  }
+  return out;
+}
+const SESSION = 78, past = new Map();            // five-minute steps in a US trading day; closes of the last days
+/** Fetch the days before today now and then: they hardly change. Without them the line is just today's. */
+async function recall(part) {
+  const due = part.filter(s => !(Date.now() - past.get(s)?.at < 1800e3)); if (!due.length) return;
+  for (const [s, { rows }] of await lines(due, '5d').catch(() => [])) past.set(s, { at: Date.now(), rows });
+}
+/** Today so far, led in by the session before: at least one full trading day, and always the step from the last close to today. */
+function path(s, today) {
+  const start = today[0]?.[0] ?? Infinity, before = (past.get(s)?.rows || []).filter(r => r[0] < start);
+  return [...before.slice(-Math.max(6, SESSION - today.length)), ...today].map(r => r[1]);
 }
 const open = m => { const now = Date.now() / 1000, r = m.currentTradingPeriod?.regular; return !!r && now >= r.start && now < r.end; };
 export function thin(a, n) { if (a.length <= n) return a; const out = []; for (let i = 0; i < n; i++) out.push(a[Math.round(i * (a.length - 1) / (n - 1))]); return out; }

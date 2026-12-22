@@ -72,6 +72,6 @@ export async function ljseBars(sym, base, tail, get) {
 export async function ljseQuote(sym, get) {
   const now = today(sym), [d, live] = await Promise.all([history(sym, get, new Date(Date.now() - 20 * 864e5).toISOString().slice(0, 10)), trades(sym, now, get).catch(() => [])]);
   const done = d.filter(r => r[0] < now), prev = done.at(-1);
-  if (live.length) return { p: live.at(-1)[1], pc: prev[4], t: live.at(-1)[0], path: build(live, 300).map(b => b[4]) };
+  if (live.length) return { p: live.at(-1)[1], pc: prev[4], t: live.at(-1)[0], path: [prev[4], ...build(live, 300).map(b => b[4])] };
   return { p: prev[4], pc: done.at(-2)[4], t: Date.parse(prev[0] + 'T14:30:00Z') / 1000, path: done.map(r => r[4]) };
 }
