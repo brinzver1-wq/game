@@ -25,6 +25,7 @@ function cached(key, ms, make) {
   return p;
 }
 const AGE = { '5m': 6e4, '1h': 3e5, '1d': 9e5 };
+const series = (s, i, tail) => cached(`${s}|${i}|${tail}`, tail ? 5000 : AGE[i], async () => toCsv(await bars(s, i, tail)));
 
 // ---- Claude, through the Claude Code command line if it is installed here
 const claude = spawnSync('claude', ['--version'], { stdio: 'ignore', shell: process.platform === 'win32' }).status === 0;
@@ -47,8 +48,7 @@ async function api(url, req, res) {
   switch (url.pathname) {
     case '/api/bars': {
       if (!BY_ID.has(s) || !AGE[i]) return [400, 'text/plain', 'Unknown series'];
-      const tail = url.searchParams.has('tail');
-      return [200, TYPE['.csv'], await cached(`${s}|${i}|${tail}`, tail ? 5000 : AGE[i], async () => toCsv(await bars(s, i, tail)))];
+      return [200, TYPE['.csv'], await series(s, i, url.searchParams.has('tail'))];
     }
     case '/api/quotes': return [200, TYPE['.json'], await cached('quotes', 5000, async () => JSON.stringify({ at: Date.now(), q: await quotes(SYMBOLS.map(x => x.s)) }))];
     case '/api/news': return BY_ID.has(s) ? [200, TYPE['.json'], await cached('news|' + s, 3e5, async () => JSON.stringify({ news: await news(s) }))] : [400, 'text/plain', 'Unknown symbol'];
@@ -72,4 +72,7 @@ createServer(async (req, res) => {
   } catch (e) {
     send(e.code === 'ENOENT' ? 404 : 502, 'text/plain', e.code === 'ENOENT' ? 'Not found' : String(e.message));
   }
-}).listen(PORT, HOST, () => console.log(`Trading terminal: http://${HOST === '127.0.0.1' ? 'localhost' : HOST}:${PORT}\nClaude updates: ${claude ? 'on, through Claude Code on this computer' : 'off (install Claude Code to turn them on)'}`));
+}).listen(PORT, HOST, () => {
+  series('KRKG', '5m', false).catch(() => {});        // the first start collects a year of trades from Ljubljana, so begin now
+  console.log(`Trading terminal: http://${HOST === '127.0.0.1' ? 'localhost' : HOST}:${PORT}\nClaude updates: ${claude ? 'on, through Claude Code on this computer' : 'off (install Claude Code to turn them on)'}`);
+});

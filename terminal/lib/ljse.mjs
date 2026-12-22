@@ -1,7 +1,7 @@
 // Ljubljana Stock Exchange, Krka's home market. It publishes daily prices from 2018 on, and every trade
 // of a given day. Intraday bars are built here from those trades.
 
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tzOffset } from '../public/js/data.js';
 
 const DAILY = 'https://rest.ljse.si/web/Bvt9fe2peQ7pwpyYqODM/security-history/XLJU';     // the address behind the site's own CSV button
@@ -20,14 +20,17 @@ async function history(sym, get, from) {
   return rows.filter(r => +r[C] > 0).map(r => { const c = +r[C], o = +r[O] || c; return [r[D], o, Math.max(+r[H] || c, o, c), Math.min(+r[L] || c, o, c), c, +r[V] || 0]; }).sort((a, b) => (a[0] < b[0] ? -1 : 1));
 }
 
-const past = new Map();                              // finished days never change
-async function trades(sym, day, get) {
+const past = new Map();                              // finished days never change, so each is asked for once
+function trades(sym, day, get) {
   if (past.has(day)) return past.get(day);
+  const p = readDay(sym, day, get);
+  if (day < today(sym)) { past.set(day, p); p.catch(() => past.delete(day)); }
+  return p;
+}
+async function readDay(sym, day, get) {
   const j = await (await get(`${TRADES}?isin=${sym.isin}&dt=${day}&lng=en`)).json(), num = s => +String(s).replace(/,/g, '');
   const midnight = Date.parse(day + 'T00:00:00Z') / 1000, off = tzOffset(sym.tz, midnight + 43200);
-  const list = (j.rows || []).filter(r => !/BLOCK/.test(r.flags)).map(r => { const [h, m, s] = r.execution_time.split(':').map(Number); return [midnight + h * 3600 + m * 60 + s - off, num(r.price), num(r.quantity)]; }).filter(r => r[1] > 0).sort((a, b) => a[0] - b[0]);
-  if (day < today(sym)) past.set(day, list);
-  return list;
+  return (j.rows || []).filter(r => !/BLOCK/.test(r.flags)).map(r => { const [h, m, s] = r.execution_time.split(':').map(Number); return [midnight + h * 3600 + m * 60 + s - off, num(r.price), num(r.quantity)]; }).filter(r => r[1] > 0).sort((a, b) => a[0] - b[0]);
 }
 function build(list, sec) {
   const out = [];
@@ -59,9 +62,10 @@ export async function ljseBars(sym, base, tail, get) {
   if (tail) return build(await trades(sym, now, get), base === '1h' ? 3600 : 300);
   // Only days that are not on disk yet are asked for. The last stored day is asked again: it may have been cut short.
   const have = await known(sym), last = have.length ? dayOf(sym, have.at(-1)[0]) : '', old = have.filter(r => dayOf(sym, r[0]) < last);
-  const days = (await history(sym, get, '2018-01-01')).slice(-YEAR).map(r => r[0]).filter(d => d >= last && d < now).concat(now), got = new Map();
+  const days = (await history(sym, get, '2018-01-01')).slice(-YEAR).map(r => r[0]).filter(d => d >= last && d < now).concat(now), many = days.length > 3, got = new Map();
   await Promise.all(Array.from({ length: 4 }, async () => { while (days.length) { const d = days.shift(), n = past.has(d); got.set(d, build(await trades(sym, d, get), 300)); if (!n) await wait(80); } }));
   const rows = [...old, ...[...got.keys()].sort().flatMap(d => got.get(d))];
+  if (many) await mkdir(STORE, { recursive: true }).then(() => writeFile(new URL(`${sym.s}-5m.csv`, STORE), 't,o,h,l,c,v\n' + rows.map(r => r.join(',')).join('\n') + '\n')).catch(() => {});     // a year of days takes a while: ask for them once
   return base === '1h' ? merge(rows, 3600) : rows;
 }
 

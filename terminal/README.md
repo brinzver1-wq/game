@@ -13,7 +13,7 @@ cd terminal
 npm start
 ```
 
-Then open http://localhost:4600. Prices refresh every 10 seconds.
+Then open http://localhost:4600. Prices refresh every 10 seconds. On the very first start Krka's intraday charts take up to a minute, because the server collects a year of trades.
 
 | What | How fresh |
 |---|---|
@@ -33,7 +33,7 @@ To open the terminal from another device in your home network, start it with `HO
 | `npm run snapshot` | downloads fresh prices for all instruments into `public/data`; add symbols to limit it: `npm run snapshot -- NVDA NQ` |
 | `npm run check` | checks all data files and texts: missing files, wrong order of levels, odd price jumps, bad links |
 
-`public` is also a complete page on its own. Served by any web server it works with the prices of the last snapshot.
+`public` is also a complete page on its own. After `npm run snapshot` any web server can serve it, with the prices of that moment.
 
 ## On the chart
 
@@ -59,7 +59,7 @@ To open the terminal from another device in your home network, start it with `HO
 | `public/js/chart.js` | the chart engine |
 | `public/js/panel.js`, `week.js` | briefing, projections, numbers, weekly list |
 | `public/js/ai.js` | what Claude is asked, and the checks on its answers |
-| `public/data/bars/` | price history as CSV |
+| `public/data/bars/` | price history as CSV; not stored in the repository, `npm run snapshot` downloads it |
 | `public/data/notes/` | briefings, projections and the weekly list as JSON |
 
 Prices come from Yahoo Finance and the Ljubljana Stock Exchange, company figures from filings via Yahoo Finance. Every news item links to its source.

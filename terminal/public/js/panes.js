@@ -1,7 +1,7 @@
 // One chart with its legend. The app owns one, two or four of these.
 
 import { Chart, EMA_SET, fmtPrice, fmtVol, fmtPct } from './chart.js';
-import { TIMEFRAMES, loadBars, loadBase, tradeDay } from './data.js';
+import { TIMEFRAMES, LIVE, loadBars, loadBase, tradeDay } from './data.js';
 import { h, icon } from './dom.js';
 
 export const TF_LABEL = { '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1h', '4h': '4h', D: 'D', W: 'W', M: 'M', Y: 'Y' };
@@ -108,12 +108,12 @@ export class Pane {
   }
 
   fail(sym, tf) {
-    const intraday = TIMEFRAMES[tf].intraday;
+    const { intraday, name } = TIMEFRAMES[tf], kind = name.toLowerCase().replace(/^(\d+) (\w+?)s?$/, '$1-$2');     // "5 minutes" to "5-minute"
     this.stage.hidden = true; this.legend.classList.add('bare');
     this.note.hidden = false;
     this.note.replaceChildren(
-      h('p', { text: `No ${TIMEFRAMES[tf].name.toLowerCase()} prices for ${sym.name} in this snapshot.` }),
-      intraday && h('button', { class: 'btn', type: 'button', onclick: () => this.hooks.timeframe('D') }, 'Show the daily chart'));
+      h('p', { text: LIVE ? `The ${kind} prices for ${sym.name} could not be loaded.` : `No ${kind} prices for ${sym.name} in this snapshot.` }),
+      LIVE ? h('button', { class: 'btn', type: 'button', onclick: () => this.show(sym, tf) }, 'Try again') : intraday && h('button', { class: 'btn', type: 'button', onclick: () => this.hooks.timeframe('D') }, 'Show the daily chart'));
   }
 
   queueLegend() { if (!this.lg) this.lg = requestAnimationFrame(() => { this.lg = 0; this.paintLegend(); }); }
