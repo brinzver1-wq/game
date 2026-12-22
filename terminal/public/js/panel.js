@@ -137,7 +137,7 @@ export class Panel {
       P.src?.length > 0 && h('p', { class: 'mute srcs' }, 'Sources: ', P.src.map((s, i) => [i ? ', ' : '', out(s.url, s.t)])),
       h('details', { open: this.how, ontoggle: e => { this.how = e.currentTarget.open; } }, h('summary', { id: 'how', text: 'How these numbers are built' }),
         h('p', { text: P.how || `${names[0]} and ${names[2].toLowerCase()} start from how much this price really moves: one standard deviation of its daily returns, averaged over the last 60 days and the last year, scaled to each horizon. About two outcomes in three land inside such a range if the future is as jumpy as the past. A dated event can widen one side, and the text says so when it does.` }),
-        h('p', { text: `Base starts from ${sym.type === 'stock' ? 'the analyst consensus, cut back because price targets usually run ahead of prices' : 'the published forecasts of banks and agencies'}, then adjusted for the trend and the levels on the chart. The chances are judgement, not a formula.` })),
+        h('p', { text: `Base starts from ${sym.from || (sym.type === 'stock' ? 'the analyst consensus, cut back because price targets usually run ahead of prices' : 'the published forecasts of banks and agencies')}, then adjusted for the trend and the levels on the chart. The chances are judgement, not a formula.` })),
     ];
   }
 
@@ -151,12 +151,13 @@ export class Panel {
     const part = x => (sym.unit === '%' ? '' : `${(x / px * 100).toFixed(1)}%`), row = (k, v, x) => h('tr', null, h('th', { scope: 'row', text: k }), h('td', null, v), h('td', null, x ?? ''));
     let P = null;
     if (five?.n) P = volumeProfile(five, 0, five.n - 1, niceStep((Math.max(...five.h) - Math.min(...five.l)) / 80), sym.byTime);
+    const iso = t => new Date(t * 1000).toISOString().slice(0, 10), on = t => dateLabel(iso(t), iso(t).slice(0, 4) !== iso(daily.t[daily.n - 1]).slice(0, 4));      // the year only if it is not this one
     const when = t => { const d = new Date(t * 1000).toISOString(); return tf === 'Y' ? d.slice(0, 4) : tf === 'M' ? MON[+d.slice(5, 7) - 1] + ' ' + d.slice(0, 4) : dateLabel(d.slice(0, 10), tf === 'W'); };
     return [
       h('header', { class: 'sec-head' }, h('div', null, h('h2', { text: 'The numbers' }), h('p', { class: 'mute', text: trend(s) }))),
       h('section', null, h('h3', { text: 'Performance' }), h('div', { class: 'perf' }, Object.entries(s.ret).filter(([, v]) => v === v).map(([k, v]) => h('div', null, h('span', { class: 'mute', text: k }), moved(sym, px, px / (1 + v / 100)))))),
       h('section', null, h('h3', { text: s.n < 252 ? `Range since listing on ${dateLabel(new Date(daily.t[0] * 1000).toISOString().slice(0, 10), true)}` : '52-week range' }), h('div', { class: 'track plain', role: 'img', 'aria-label': `${pos.toFixed(0)}% of the way from low to high` }, h('i', { class: 'now', style: { left: pos + '%' } })),
-        h('div', { class: 'ends' }, h('span', null, m(s.lo), h('small', { class: 'mute', text: ' ' + dateLabel(new Date(s.loAt * 1000).toISOString().slice(0, 10)) })), h('span', null, m(s.hi), h('small', { class: 'mute', text: ' ' + dateLabel(new Date(s.hiAt * 1000).toISOString().slice(0, 10)) })))),
+        h('div', { class: 'ends' }, [[s.lo, s.loAt], [s.hi, s.hiAt]].map(([p, at]) => h('span', null, m(p), h('small', { class: 'mute', text: ' ' + on(at) }))))),
       co.length > 0 && h('section', null, h('h3', { text: 'The company' }), h('table', { class: 'nums' }, h('tbody', null, co.map(([k, v, x]) => h('tr', null, h('th', { scope: 'row' }, k, x && h('small', { class: 'mute', text: x })), h('td', { text: v })))))),
       h('section', null, h('h3', { text: 'Daily averages' }), h('table', { class: 'nums' }, h('tbody', null, [9, 20, 100, 200].map(k => (s.ema[k] === s.ema[k] ? row(`EMA ${k}`, m(s.ema[k]), h('span', null, moved(sym, px, s.ema[k]), h('span', { class: 'mute', text: ' from it' }))) : row(`EMA ${k}`, 'Too little history')))))),
       h('section', null, h('h3', { text: 'How much it moves' }), h('table', { class: 'nums' }, h('tbody', null,
@@ -164,7 +165,7 @@ export class Panel {
         row('Normal week, up or down', `±${size(sym, s.range(5)[1] - px)}`, part(s.range(5)[1] - px)),
         row('Normal month, up or down', `±${size(sym, s.range(21)[1] - px)}`, part(s.range(21)[1] - px)),
         row('Volatility, last 20 days', `${(s.v20 * 100).toFixed(0)}% a year`), row('Volatility, last 60 days', `${(s.v60 * 100).toFixed(0)}% a year`), row('RSI 14', s.rsi.toFixed(0), s.rsi > 70 ? 'stretched up' : s.rsi < 30 ? 'stretched down' : ''),
-        s.avgVol > 0 && row('Volume, 20-day average', (sym.type === 'crypto' ? '$' : '') + fmtVol(s.avgVol))))),
+        s.avgVol > 0 && row('Volume, 20-day average', (sym.turn || '') + fmtVol(s.avgVol))))),
       P && h('section', null, h('h3', { text: `${sym.byTime ? 'Price' : 'Volume'} profile, last ${sym.isin ? 'year' : '60 days'}` }), h('table', { class: 'nums' }, h('tbody', null,
         row(sym.byTime ? 'Longest at (POC)' : 'Most traded price (POC)', m(P.poc), moved(sym, px, P.poc)), row('Value area high', m(P.vah), moved(sym, px, P.vah)), row('Value area low', m(P.val), moved(sym, px, P.val)))),
         h('p', { class: 'mute', text: sym.byTime ? 'Built from the time spent at each price, because the source has no reliable volume here. Seven tenths of the time was spent between the value area low and high.' : 'Seven tenths of the volume changed hands between the value area low and high.' })),

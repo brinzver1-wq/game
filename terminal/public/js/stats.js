@@ -6,6 +6,8 @@ const lastOf = a => a[a.length - 1];
 
 /** Trading days in a year: every day for crypto, whose last 31 bars span no more than a month. */
 export const perYear = b => (b.n > 31 && b.t[b.n - 1] - b.t[b.n - 32] < 33 * 86400 ? 365 : 252);
+/** The first bar of the last 52 weeks. Counted in days, because not every exchange is open equally often. */
+export function yearStart(b) { const t = b.t[b.n - 1] - 364 * 86400; let i = b.n - 1; while (i > 0 && b.t[i - 1] >= t) i--; return i; }
 
 /** Standard deviation of daily log returns over the last k days, as a yearly rate. */
 export function realisedVol(c, k, year = 252) {
@@ -26,7 +28,7 @@ export function dailyStats(b, px) {
   const year = new Date(b.t[n - 1] * 1000).getUTCFullYear();
   let y = n - 1; while (y >= 0 && new Date(b.t[y] * 1000).getUTCFullYear() === year) y--;
   let hi = -Infinity, lo = Infinity, hiAt = 0, loAt = 0;
-  for (let i = Math.max(0, n - Y); i < n; i++) { if (b.h[i] > hi) { hi = b.h[i]; hiAt = b.t[i]; } if (b.l[i] < lo) { lo = b.l[i]; loAt = b.t[i]; } }
+  for (let i = yearStart(b); i < n; i++) { if (b.h[i] > hi) { hi = b.h[i]; hiAt = b.t[i]; } if (b.l[i] < lo) { lo = b.l[i]; loAt = b.t[i]; } }
   let v = 0; const k = Math.min(20, n - 1); for (let i = n - 1 - k; i < n - 1; i++) v += b.v[i];
   const v60 = realisedVol(c, Math.min(60, n - 1), Y), v252 = n > 130 ? realisedVol(c, Math.min(Y, n - 1), Y) : v60;
   const vol = n > 130 ? (v60 + v252) / 2 : v60;

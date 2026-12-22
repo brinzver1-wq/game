@@ -20,7 +20,7 @@ for (const sym of SYMBOLS) {
   for (let i = 0; i < b.n; i++) if (b.h[i] < Math.max(b.o[i], b.c[i]) - 1e-6 || b.l[i] > Math.min(b.o[i], b.c[i]) + 1e-6 || (i && b.t[i] <= b.t[i - 1])) { say(`broken bar at row ${i}`); break; }
   // Intraday bars can't hold much more volume than the whole day. If they do, the volume profile is bent.
   const five = await read(`bars/${sym.s}-5m.csv`), sums = new Map(), key = t => new Date(t * 1000).toISOString().slice(0, 10);
-  if (five && sym.type === 'stock') {
+  if (five && (sym.type === 'stock' || sym.isin)) {
     const f = parseBars(five), whole = new Map(Array.from(b.t, (t, i) => [key(t), b.v[i]]));
     for (let i = 0; i < f.n; i++) sums.set(key(f.t[i]), (sums.get(key(f.t[i])) || 0) + f.v[i]);
     for (const [d, v] of sums) if (whole.get(d) > 0 && v > whole.get(d) * 1.1) say(`too much volume in the five-minute bars of ${d}`);

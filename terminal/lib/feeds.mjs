@@ -2,7 +2,7 @@
 
 import { BY_ID } from '../public/js/symbols.js';
 import { tzOffset, tradeDay } from '../public/js/data.js';
-import { ljseBars, ljseQuote } from './ljse.mjs';
+import { ljseBars, ljseQuote, ljseNews } from './ljse.mjs';
 
 const HEAD = { 'user-agent': 'Mozilla/5.0 (compatible; trading-terminal)', accept: 'application/json,text/csv,*/*' };
 const YAHOO = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
@@ -249,6 +249,7 @@ export function thin(a, n) { if (a.length <= n) return a; const out = []; for (l
 
 export async function news(id) {
   const sym = BY_ID.get(id); if (!sym) throw new Error('Unknown symbol');
+  if (sym.isin) return ljseNews(sym, get);
   const words = [sym.ask || (sym.type === 'stock' && !sym.isin ? sym.y : sym.short || sym.name), sym.ask && sym.y, sym.short || sym.name];
   for (const q of new Set(words.filter(Boolean))) {
     const j = await yahoo(`/v1/finance/search?q=${encodeURIComponent(q)}&newsCount=10&quotesCount=0&enableFuzzyQuery=false`), list = (j.news || []).filter(n => /^https:/.test(n.link));

@@ -10,7 +10,7 @@ import { weekLine } from '../public/js/stats.js';
 const out = new URL('../public/data/', import.meta.url), read = f => readFile(new URL(f, out), 'utf8').then(JSON.parse).catch(() => ({}));
 const pick = process.argv.slice(2).map(s => s.toUpperCase()), list = pick.length ? pick.map(s => BY_ID.get(s)).filter(Boolean) : SYMBOLS;
 await mkdir(new URL('bars/', out), { recursive: true });
-const F = await read('facts.json'), Q = (await read('manifest.json')).q || {}, failed = [], rows = {}, rates = new Map();
+const F = await read('facts.json'), old = await read('manifest.json'), Q = old.q || {}, failed = [], rows = {}, rates = new Map();
 const rate = (cur, sym) => { const k = cur + (sym.cur === '€' ? 'EUR' : 'USD'); if (!rates.has(k)) rates.set(k, fx(cur, k.slice(3))); return rates.get(k); };
 const attempt = async (what, work) => { try { return await work(); } catch (e) { failed.push(`${what}: ${e.message}`); return null; } };
 
@@ -36,7 +36,8 @@ for (const { s } of list) for (const [base, r] of Object.entries(rows[s])) {
   if (base === '1d' && p && BY_ID.get(s).type === 'stock') Q[s].line = weekLine(BY_ID.get(s), parseBars(csv), p);     // saves the page from loading every daily series
 }
 await writeFile(new URL('facts.json', out), JSON.stringify(F));
-await writeFile(new URL('manifest.json', out), JSON.stringify({ at: Date.now(), q: Q }));
+// With only some symbols renewed, the time on the page stays that of all the others.
+await writeFile(new URL('manifest.json', out), JSON.stringify({ at: pick.length && old.at || Date.now(), q: Q }));
 
 const pct = (a, b) => ((a / b - 1) * 100).toFixed(2) + '%';
 for (const { s } of list) {

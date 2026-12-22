@@ -333,14 +333,16 @@ export class Chart {
     }
     if (ea < a) a = Math.max(ea, a - span * 0.3);
     if (eb > b) b = Math.min(eb, b + span * 0.3);
+    let head = this.top || 0;
     if (this.o.proj && this.proj && !this.intraday) {
+      head += 12;                                                                      // half the height of the label at the highest point
       const L = this.idx(0), R = this.idx(this.W);
       for (const h of this.proj.h) {
         const i = this.indexOf(h.t);
         if (i >= L && i <= R + 2) { a = Math.min(a, this.t(h.bear)); b = Math.max(b, this.t(h.bull)); }
       }
     }
-    const m = Math.max(b - a, span * 0.02), top = clamp((this.top || 0) / this.mainH, 0.07, 0.24), bot = this.o.vol && this.hasVol ? 0.17 : 0.07;
+    const m = Math.max(b - a, span * 0.02), top = clamp(head / this.mainH, 0.07, 0.24), bot = this.o.vol && this.hasVol ? 0.17 : 0.07;
     const tot = m / (1 - top - bot);
     return { a: a - tot * bot, b: b + tot * top };
   }
@@ -840,7 +842,7 @@ export class Chart {
     if (r < 0 || r >= P.rows) return;
     const T = this.theme, tot = P.up[r] + P.dn[r];
     const at = `${fmtPrice((P.r0 + r) * P.step, this.sym.dec)}–${fmtPrice((P.r0 + r + 1) * P.step, this.sym.dec)}`, part = (tot / P.total * 100).toFixed(1) + '%';
-    const s = this.sym.byTime ? `${part} of the time at ${at}` : `${fmtVol(tot)} traded at ${at}  (${part})`;
+    const s = this.sym.byTime ? `${part} of the time at ${at}` : `${this.sym.turn || ''}${fmtVol(tot)} traded at ${at}  (${part})`;
     this.font(g, 12, 600);
     const w = g.measureText(s).width + 16, x = S.left ? c.x + 12 : c.x - w - 12, y = clamp(c.y - 30, 4, this.mainH - 26);
     g.fillStyle = T.ink; g.beginPath(); g.roundRect(clamp(x, 4, this.W - w - 4), y, w, 22, 4); g.fill();

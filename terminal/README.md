@@ -1,6 +1,6 @@
 # Trading terminal
 
-Interactive charts for 86 instruments, each with a news briefing, price projections and key numbers, plus a list of 20 names to watch this week. The list holds NQ, S&P 500, gold, NVIDIA and Krka, twelve more markets (Dow, Russell 2000, DAX, volatility, the 10-year yield, dollar, euro, oil, silver, copper, bitcoin, ether) and the most traded US stocks in groups: AI chips, storage, AI cloud and software, finance, health, consumer, industry and energy.
+Interactive charts for 87 instruments, each with a news briefing, price projections and key numbers, plus a list of 20 names to watch this week. The list holds NQ, S&P 500, gold, NVIDIA, Krka and SBITOP (the index of the Ljubljana Stock Exchange), twelve more markets (Dow, Russell 2000, DAX, volatility, the 10-year yield, dollar, euro, oil, silver, copper, bitcoin, ether) and the most traded US stocks in groups: AI chips, storage, AI cloud and software, finance, health, consumer, industry and energy.
 
 It has no dependencies and no build step.
 
@@ -13,14 +13,14 @@ cd terminal
 npm start
 ```
 
-Then open http://localhost:4600. Prices refresh every 10 seconds. On the very first start Krka's intraday charts take up to a minute, because the server collects a year of trades.
+Then open http://localhost:4600. Prices refresh every 10 seconds. On the very first start the intraday charts of Krka and SBITOP take up to a minute, because the server collects the trades that are missing.
 
 | What | How fresh |
 |---|---|
 | US stocks | live, including pre-market and after hours |
 | Futures (NQ, ES, gold, oil …), DAX, VIX | about 10 to 15 minutes behind |
 | Bitcoin, ether, currencies | live, around the clock |
-| Krka (Ljubljana) | every trade the exchange publishes; daily bars since 2018 |
+| Krka, SBITOP (Ljubljana) | every trade the exchange publishes, about 15 minutes behind; daily bars since 2018 |
 
 If [Claude Code](https://claude.com/claude-code) is installed on the same computer, "Update with Claude" rewrites a briefing, the projections or the weekly list from today's news. Updates are kept in your browser. Without it, everything else still works.
 
@@ -49,6 +49,7 @@ To open the terminal from another device in your home network, start it with `HO
 - **Averages** are exponential (9, 20, 100, 200), calculated on the timeframe you are looking at.
 - **15m and 30m** bars are built from 5-minute bars, **4h** from hourly bars, **weekly, monthly and yearly** from daily bars.
 - **Volume profile** spreads the volume of finer bars over their price range. POC is the price with the most volume, the value area holds 70%. Indexes, currencies and crypto have no reliable intraday volume at the source, so their profile counts the time spent at each price and says so.
+- **SBITOP inside the day**: the exchange shows the index minute by minute only for today. Older bars are worked out from every trade in the eleven shares of the index: price times number of shares, added up, divided by a figure that follows from the last official close. Each day is then matched to the official open, high, low and close. Volume is the turnover of these shares in euros. A year of such bars comes with the program (`lib/SBITOP-5m.csv`), later days are added by the server.
 - **Prices are repaired where the source is wrong**: misprints outside the range of the day, doubled or added-up volume, days that mix two futures contracts. The rules are in `lib/feeds.mjs`.
 - **Projections**: bear and bull start from the volatility of the last 60 days and the last year. Base starts from the average analyst target, cut back, and adjusted for the trend and the levels. The chances are judgement. These are estimates, not advice.
 
@@ -64,6 +65,6 @@ To open the terminal from another device in your home network, start it with `HO
 | `public/data/bars/` | price history as CSV; not stored in the repository, `npm run snapshot` downloads it |
 | `public/data/notes/` | briefings, projections and the weekly list as JSON |
 
-Prices come from Yahoo Finance and the Ljubljana Stock Exchange, company figures from filings via Yahoo Finance. Every news item links to its source.
+Prices come from Yahoo Finance and the Ljubljana Stock Exchange, company figures from filings via Yahoo Finance. Every news item links to its source. The live headlines for Krka and SBITOP are the companies' own announcements at the exchange.
 
 Yahoo’s intraday share volume has two known faults: now and then a bar holds the day’s running total instead of its own volume, and volume from before a stock split is counted in old shares. The terminal repairs both (`weigh` in `lib/feeds.mjs`), because they would distort the volume profile and VWAP.

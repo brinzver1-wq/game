@@ -423,8 +423,8 @@ function buildSearch() {
 }
 function openSearch(first = '') { find.value = first; paintHits(); if (!dlg.open) dlg.showModal(); find.focus(); }
 function paintHits() {
-  const q = find.value.trim().toLowerCase();
-  const score = s => { const id = s.s.toLowerCase(), nm = s.name.toLowerCase(); return !q ? 1 : id === q ? 5 : id.startsWith(q) ? 4 : nm.startsWith(q) ? 3 : nm.includes(' ' + q) || (s.also || '').split(' ').some(w => w.startsWith(q)) ? 2 : nm.includes(q) || id.includes(q) ? 1 : 0; };
+  const q = find.value.trim().toLowerCase(), words = q.split(/\s+/), flat = words.join('');      // "sbi top" finds SBITOP, "blue chip slovenia" too
+  const score = s => { const id = s.s.toLowerCase(), nm = s.name.toLowerCase(), all = `${nm} ${s.also || ''}`.split(' '); return !q ? 1 : id === flat ? 5 : id.startsWith(flat) ? 4 : nm.startsWith(q) ? 3 : words.every(w => all.some(x => x.startsWith(w))) ? 2 : nm.includes(q) || id.includes(flat) || s.group.toLowerCase().split(' ').includes(q) ? 1 : 0; };
   const found = SYMBOLS.map(s => [score(s), s]).filter(x => x[0]).sort((a, b) => b[0] - a[0]).map(x => x[1]);
   fill(hits, found.length ? found.map((s, i) => { const qq = quotes[s.s]; return h('button', { type: 'button', class: i ? '' : 'on', onclick: () => { dlg.close(); openSymbol(s.s); } }, h('b', { text: s.s }), h('span', { text: s.name }), qq && h('span', { class: 'r' }, fmtPrice(qq.p, s.dec) + (s.unit || '') + ' ', h('span', { class: qq.p >= qq.pc ? 'up' : 'down', text: fmtMove(s, qq.p, qq.pc) }))); }) : h('p', { class: 'mute pad', text: `No symbol here matches “${find.value.trim()}”.` }));
 }
@@ -454,7 +454,7 @@ async function loadQuotes() {
 /** Quotes and bars are separate requests, and the bars are asked for last. Their price wins, so header, list and chart agree. */
 async function freshen(s, base) {
   const sym = BY_ID.get(s), b = await loadBase(sym, base).catch(() => null), q = quotes[s], i = b ? b.n - 1 : -1;
-  if (i < 0 || !q || b.c[i] === q.p || sym.isin) return;                 // Ljubljana: both are built from the same trades
+  if (i < 0 || !q || b.c[i] === q.p) return;
   if (sym.type === 'stock' && (q.t + tzOffset(sym.tz, q.t)) % 86400 >= sym.close && b.t[i] < q.t) return;     // the official close stands
   if (base === '1d' ? b.t[i] / 86400 !== tradeDay(sym, q.t) : b.t[i] + TIMEFRAMES[base].sec <= q.t) return;   // an older bar
   q.p = b.c[i]; if (base !== '1d') q.t = Math.max(q.t, b.t[i]);

@@ -3,11 +3,13 @@
 // tz/open/close: exchange clock, seconds after local midnight. adr: shares behind one listed certificate.
 // omit: company figures that say nothing for this kind of business. common: profit after preferred dividends, as banks report it.
 // byTime: no reliable intraday volume at the source, so the profile counts time spent at a price. dry: no daily volume either. unit: written after the number.
-// cases: names for the three projections where bear and bull would mislead. tell: what Claude has to know. ask: words for the headline search.
+// turn: volume is money and not a number of shares, written with this currency sign.
+// cases: names for the three projections where bear and bull would mislead. from: what the base case starts from, if that is unusual.
+// tell: what Claude has to know. ask: words for the headline search.
 
 const NY = { tz: 'America/New_York', open: 34200, close: 57600, dec: 2, cur: '$', type: 'stock' };
 const FUT = { tz: 'America/New_York', dec: 2, cur: '', type: 'future' };
-const COIN = { tz: 'UTC', open: 0, close: 86400, dec: 2, cur: '$', type: 'crypto', kind: 'Crypto', group: 'Markets', byTime: true };
+const COIN = { tz: 'UTC', open: 0, close: 86400, dec: 2, cur: '$', type: 'crypto', kind: 'Crypto', group: 'Markets', turn: '$', byTime: true };
 const INDEX = { dec: 2, cur: '', type: 'index', kind: 'Index', group: 'Markets', byTime: true };
 const mkt = (s, y, name, short, more) => ({ ...FUT, s, y, name, short, group: 'Markets', ...more });
 const us = (s, name, group, more) => ({ ...NY, s, y: s, name, group, ...more });
@@ -20,6 +22,7 @@ export const SYMBOLS = [
   { ...FUT, s: 'GC', y: 'GC=F', name: 'Gold futures', short: 'Gold', group: 'Core', kind: 'Commodity', dec: 1, cur: '$', also: 'xau xauusd gold' },
   us('NVDA', 'NVIDIA', 'Core'),
   { ...NY, s: 'KRKG', isin: 'SI0031102120', f: 'KRK.WA', name: 'Krka', group: 'Core', tz: 'Europe/Ljubljana', open: 32400, close: 55800, cur: '€', also: 'krka ljubljana pharma ljse' },
+  { ...INDEX, s: 'SBITOP', isin: 'SI0026109882', name: 'Slovenian blue chips', short: 'Slovenia', group: 'Core', tz: 'Europe/Ljubljana', open: 32400, close: 55800, byTime: false, turn: '€', from: 'the average analyst targets for its largest shares, weighted as in the index', also: 'slovenia slovenija ljubljana ljse sbi top blue chip index', tell: 'SBITOP is the blue-chip index of the Ljubljana Stock Exchange: eleven Slovenian shares, weighted by the value that trades freely. Krka is about 30%, NLB 20% and Petrol 19%, then Luka Koper, Sava, Triglav, Salus, Telekom Slovenije, Cinkarna Celje, Vzajemna and Equinox. Prices are index points, not euros, and dividends are not included. Volume is the turnover of these shares in euros. Hardly anyone publishes a forecast for the index, so build the base case from the analyst targets for its largest shares, weighted as in the index. Most news about it is in Slovenian, so search in Slovenian too.' },
 
   mkt('YM', 'YM=F', 'Dow Jones futures', 'Dow Jones', { kind: 'Index', dec: 0, also: 'djia dji dia us30 dow' }),
   mkt('RTY', 'RTY=F', 'Russell 2000 futures', 'Russell 2000', { kind: 'Index', dec: 1, also: 'iwm rut us2000 small caps' }),

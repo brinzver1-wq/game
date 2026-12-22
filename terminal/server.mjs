@@ -73,6 +73,6 @@ createServer(async (req, res) => {
     send(e.code === 'ENOENT' ? 404 : 502, 'text/plain', e.code === 'ENOENT' ? 'Not found' : String(e.message));
   }
 }).listen(PORT, HOST, () => {
-  series('KRKG', '5m', false).catch(() => {});        // the first start collects a year of trades from Ljubljana, so begin now
+  for (const x of SYMBOLS) if (x.isin) series(x.s, '5m', false).catch(() => {});      // the first start collects a year of trades from Ljubljana, so begin now
   console.log(`Trading terminal: http://${HOST === '127.0.0.1' ? 'localhost' : HOST}:${PORT}\nClaude updates: ${claude ? 'on, through Claude Code on this computer' : 'off (install Claude Code to turn them on)'}`);
 });
