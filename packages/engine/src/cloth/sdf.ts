@@ -137,3 +137,13 @@ export function closestTri(s: Sdf, x: number, y: number, z: number): number {
   if (i < 0 || j < 0 || k < 0 || i >= s.nx || j >= s.ny || k >= s.nz) return -1;
   return s.tri[i + j * s.nx + k * s.nx * s.ny];
 }
+
+/** Adds another closed mesh to an existing field (shoes on feet). The grid must already cover it. */
+export function addToSdf(s: Sdf, P: Float32Array, T: Uint32Array): void {
+  const o = buildSdf(P, T, s.h), q = new Float64Array(4);
+  for (let k = 0; k < s.nz; k++) for (let j = 0; j < s.ny; j++) for (let i = 0; i < s.nx; i++) {
+    sampleSdf(o, s.origin[0] + i * s.h, s.origin[1] + j * s.h, s.origin[2] + k * s.h, q);
+    const id = i + j * s.nx + k * s.nx * s.ny;
+    if (q[0] < s.d[id]) s.d[id] = q[0];
+  }
+}

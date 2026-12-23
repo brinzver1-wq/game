@@ -126,7 +126,9 @@ export class BodySolver {
     const keys = MEASURES.filter((k) => given[k] !== undefined);
     const useLocal = LOCAL_SHAPES.filter((k) => LOCAL_PRIOR[k] > 0);
     const hasCup = block < 1;
-    const mean = [0.5, 0.5 + 0.35 * clamp(input.build ?? 0, -1, 1), ...(hasCup ? [0] : []), ...useLocal.map(() => 0)];
+    // The female source shapes are wider at the hips than size charts expect, so the prior is moved to typical proportions.
+    const tilt: Partial<Record<LocalShape, number>> = { bust: -0.22 * (1 - block), hips: -0.42 * (1 - block), thigh: -0.2 * (1 - block), buttocks: -0.12 * (1 - block), upperarmLength: 0.48 - 0.26 * block, lowerarmLength: 0.48 - 0.26 * block };
+    const mean = [0.5, 0.5 + 0.35 * clamp(input.build ?? 0, -1, 1), ...(hasCup ? [-0.35] : []), ...useLocal.map((k) => tilt[k] ?? 0)];
     const sd = [0.24, 0.08, ...(hasCup ? [0.4] : []), ...useLocal.map((k) => LOCAL_PRIOR[k])];
     const lo = [-0.12, 0, ...(hasCup ? [-1] : []), ...useLocal.map(() => -1.3)];
     const hi = [1.5, 1, ...(hasCup ? [1.3] : []), ...useLocal.map(() => 1.3)];

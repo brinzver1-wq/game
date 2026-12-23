@@ -10,6 +10,8 @@ export interface EdgeDef {
   seam?: string;
   /** Set when this edge runs against the seam's direction. */
   rev?: boolean;
+  /** A fold line rather than a flat seam: no resistance to bending across it (turned-down collars, hoods). */
+  hinge?: boolean;
 }
 export type Part = 'main' | 'rib' | 'waistband' | 'contrast';
 export interface PanelDef {
@@ -24,6 +26,21 @@ export interface PanelDef {
   /** Stiffness multipliers for this panel. */
   stretch?: number;
   bend?: number;
+  /** Extra distance kept from the body, for parts that lie on top of the same garment (collar leaf, hood). */
+  lift?: number | ((p: V2) => number);
+  zone?: Zone;
+}
+/** Which side of the arm a panel belongs to. Keeps body panels and sleeves from passing through each other. */
+export type Zone = 'body' | 'sleeveL' | 'sleeveR';
+export interface PanelInfo {
+  name: string;
+  part: Part;
+  flip: boolean;
+  /** Range of render vertices. */
+  from: number;
+  to: number;
+  /** Outline in pattern cm, one polyline per edge, so that seams and stitching can be drawn exactly. */
+  edges: { seam: string | null; pts: V2[] }[];
 }
 export interface GarmentMesh extends ClothMesh {
   /** Render vertices: one per panel vertex, so texture coordinates can jump at seams. */
@@ -32,11 +49,15 @@ export interface GarmentMesh extends ClothMesh {
   uv: Float32Array;
   panel: Uint8Array;
   rtris: Uint32Array;
-  panels: { name: string; part: Part; flip: boolean; from: number; to: number }[];
-  seams: Record<string, number[]>;
+  panels: PanelInfo[];
+  /** Seam name -> one chain of render vertices per side. */
+  seams: Record<string, number[][]>;
   /** Free edges (hems, cuffs, neck opening) as chains of render vertices. */
   hems: { panel: string; verts: number[] }[];
   x0: Float32Array;
+  lift: Float32Array;
+  /** 0 = free, 1 = body panel, 2 = left sleeve, 3 = right sleeve. */
+  zone: Uint8Array;
 }
 
 export const polyLength = (p: V2[]) => p.reduce((s, q, i) => (i ? s + Math.hypot(q[0] - p[i - 1][0], q[1] - p[i - 1][1]) : 0), 0);
@@ -74,7 +95,7 @@ export function buildGarment(defs: PanelDef[], h: number): GarmentMesh {
   const seamLen: Record<string, number> = {};
   for (const d of defs) for (const e of d.edges) if (e.seam) seamLen[e.seam] = Math.max(seamLen[e.seam] ?? 0, polyLength(e.pts));
   const pv: V2[] = [], pos: V3[] = [], panelOf: number[] = [], rtris: number[] = [];
-  const seamSides: Record<string, number[][]> = {};
+  const seamSides: Record<string, number[][]> = {}, hinges = new Set<string>();
   const panels: GarmentMesh['panels'] = [], hems: GarmentMesh['hems'] = [];
   defs.forEach((d, pi) => {
     const from = pv.length, border: V2[] = [], spans: { e: EdgeDef; at: number; n: number }[] = [];
@@ -104,10 +125,10 @@ export function buildGarment(defs: PanelDef[], h: number): GarmentMesh {
     for (const p of pts) { pv.push(p); pos.push(d.place(p)); panelOf.push(pi); }
     for (const { e, at, n } of spans) {
       const ids = Array.from({ length: n + 1 }, (_, i) => from + ((at + i) % border.length));
-      if (e.seam) (seamSides[e.seam] ??= []).push(e.rev ? ids.reverse() : ids);
+      if (e.seam) { (seamSides[e.seam] ??= []).push(e.rev ? ids.reverse() : ids); if (e.hinge) hinges.add(e.seam); }
       else hems.push({ panel: d.name, verts: ids });
     }
-    panels.push({ name: d.name, part: d.part, flip: !!d.flip, from, to: pv.length });
+    panels.push({ name: d.name, part: d.part, flip: !!d.flip, from, to: pv.length, edges: d.edges.map((e) => ({ seam: e.seam ?? null, pts: samplePoly(e.pts, Math.max(1, Math.min(16, Math.round(polyLength(e.pts) / 2.5)))) })) });
   });
   // Sew: vertices at the same step along a seam become one particle.
   const parent = pv.map((_, i) => i);
@@ -118,6 +139,10 @@ export function buildGarment(defs: PanelDef[], h: number): GarmentMesh {
   const n = id.size, x0 = new Float32Array(n * 3), cnt = new Uint8Array(n);
   pos.forEach((p, i) => { const k = particle[i]; cnt[k]++; for (let a = 0; a < 3; a++) x0[k * 3 + a] += p[a]; });
   for (let i = 0; i < n; i++) for (let a = 0; a < 3; a++) x0[i * 3 + a] /= cnt[i];
+  const lift = new Float32Array(n), zone = new Uint8Array(n), ZONES = { body: 1, sleeveL: 2, sleeveR: 3 };
+  pv.forEach((p, i) => { const d = defs[panelOf[i]], l = typeof d.lift === 'function' ? d.lift(p) : d.lift ?? 0; lift[particle[i]] = Math.max(lift[particle[i]], l); if (d.zone) zone[particle[i]] = zone[particle[i]] && zone[particle[i]] !== ZONES[d.zone] ? 0 : ZONES[d.zone]; });
+  const fold = new Set<string>();
+  for (const name of hinges) { const v = seamSides[name][0]; for (let i = 1; i < v.length; i++) { const a = particle[v[i - 1]], b = particle[v[i]]; fold.add(Math.min(a, b) + '_' + Math.max(a, b)); } }
 
   // Constraints. Rest lengths are measured on the flat pattern.
   const ea: number[] = [], eb: number[] = [], el: number[] = [], ek: number[] = [];
@@ -135,7 +160,7 @@ export function buildGarment(defs: PanelDef[], h: number): GarmentMesh {
     if (w) w.push(wing); else wings.set(swap ? pb + '_' + pa : pa + '_' + pb, [wing]);
   }
   const ba: number[] = [], bb: number[] = [], bl: number[] = [], bk: number[] = [];
-  for (const w of wings.values()) if (w.length === 2 && w[0].o !== w[1].o) { ba.push(w[0].o); bb.push(w[1].o); bl.push(Math.hypot(w[0].u - w[1].u, w[0].v + w[1].v)); bk.push(Math.min(w[0].k, w[1].k)); }
+  for (const [key, w] of wings) if (w.length === 2 && w[0].o !== w[1].o && !fold.has(key)) { ba.push(w[0].o); bb.push(w[1].o); bl.push(Math.hypot(w[0].u - w[1].u, w[0].v + w[1].v)); bk.push(Math.min(w[0].k, w[1].k)); }
   // A fixed shuffle: solving constraints in mesh order would pull the garment towards one side.
   let seed = 1234567;
   const shuffle = (...arrs: number[][]) => { for (let i = arrs[0].length - 1; i > 0; i--) { seed = (seed * 48271) % 2147483647; const j = seed % (i + 1); for (const A of arrs) [A[i], A[j]] = [A[j], A[i]]; } };
@@ -146,6 +171,6 @@ export function buildGarment(defs: PanelDef[], h: number): GarmentMesh {
     ea: Uint32Array.from(ea), eb: Uint32Array.from(eb), el: Float32Array.from(el), ek: Float32Array.from(ek),
     ba: Uint32Array.from(ba), bb: Uint32Array.from(bb), bl: Float32Array.from(bl), bk: Float32Array.from(bk),
     rn: pv.length, particle, uv: Float32Array.from(pv.flat()), panel: Uint8Array.from(panelOf), rtris: Uint32Array.from(rtris), panels,
-    seams: Object.fromEntries(Object.entries(seamSides).map(([k, s]) => [k, s[0]])), hems,
+    seams: seamSides, hems, lift, zone,
   };
 }

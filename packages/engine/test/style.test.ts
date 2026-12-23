@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest';
+import { harmony, suggestOutfits, type Category, type Fit, type Style, type StyleItem } from '../src/index.ts';
+
+const item = (id: string, category: Category, colour: string, styles: Style[], formality: number, fit: Fit = 'regular', seasons: StyleItem['seasons'] = []): StyleItem => ({ id, name: id, category, colour, colourName: id.split('-')[0], styles, seasons, formality, fit });
+const pool = [
+  item('black-jeans', 'jeans', '#1c1d20', ['casual', 'streetwear'], 2), item('stone-trousers', 'trousers', '#b9ab93', ['smart-casual', 'minimalist', 'classic'], 3.4),
+  item('grey-joggers', 'trousers', '#5b5d61', ['sport', 'casual'], 1, 'relaxed'), item('white-sneaker', 'shoes', '#f1efe9', ['casual', 'minimalist'], 2), item('brown-loafer', 'shoes', '#5a3a28', ['classic', 'elegant', 'smart-casual'], 3.8),
+  item('red-runner', 'shoes', '#c43a2f', ['sport'], 1), item('navy-coat', 'coat', '#1f2a3d', ['classic', 'elegant', 'minimalist'], 3.8, 'regular', ['autumn', 'winter']), item('green-tee', 't-shirt', '#4d6b4f', ['casual'], 2),
+];
+const anchor = item('white-shirt', 'shirt', '#f4f4f0', ['classic', 'smart-casual', 'minimalist'], 3.2);
+
+describe('stylist', () => {
+  it('only suggests products from the catalogue and never replaces the chosen one', () => {
+    const outfits = suggestOutfits({ anchor, pool, season: 'autumn' });
+    expect(outfits.length).toBeGreaterThan(0);
+    for (const o of outfits) for (const p of o.picks) { expect(pool).toContain(p.item); expect(p.slot).not.toBe('top'); expect(p.reason.length).toBeGreaterThan(20); }
+  });
+  it('changes with the style direction', () => {
+    const top = (preset: Style) => suggestOutfits({ anchor, pool, preset, season: 'autumn' })[0].picks.map((p) => p.item.id);
+    expect(top('elegant')).toEqual(expect.arrayContaining(['brown-loafer', 'navy-coat']));
+    expect(top('sport')).toEqual(expect.arrayContaining(['grey-joggers', 'red-runner']));
+  });
+  it('leaves outerwear out in summer and skips outfits that were already shown', () => {
+    const a = suggestOutfits({ anchor, pool, season: 'summer', count: 1 })[0];
+    expect(a.picks.some((p) => p.slot === 'outer')).toBe(false);
+    const b = suggestOutfits({ anchor, pool, season: 'summer', count: 1, seen: [a.picks.map((p) => p.item.id)] })[0];
+    expect(b.picks.map((p) => p.item.id)).not.toEqual(a.picks.map((p) => p.item.id));
+  });
+  it('returns nothing rather than inventing products when the catalogue is empty', () => { expect(suggestOutfits({ anchor, pool: [] })).toEqual([]); });
+  it('rates neutrals above clashing brights', () => {
+    expect(harmony('#1f2a3d', '#f4f4f0').score).toBeGreaterThan(harmony('#d4352b', '#3fae49').score);
+    expect(harmony('#d4352b', '#3fae49').kind).toBe('clash');
+  });
+});

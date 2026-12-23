@@ -142,22 +142,56 @@ for (let v = 0; v < BODY_VERTS; v++) {
   if (Math.max(sample(mGenital, vertUv[v * 2], vertUv[v * 2 + 1]), sample(mCrotch, vertUv[v * 2], vertUv[v * 2 + 1])) > 0.3) genital.add(v);
 }
 const nippleVerts = [...areola];
-const smoothSets: [number[], number][] = [
-  [[...ringGrow(areola, 4)], 220],
-  [[...ringGrow(genital, 1)], 40],
-];
-function mannequin(p: Float64Array) {
-  for (const [set, iters] of smoothSets)
-    for (let it = 0; it < iters; it++) {
-      const next: number[] = [];
-      for (const v of set) for (let a = 0; a < 3; a++) {
-        let s = 0;
-        for (const n of nbr[v]) s += p[n * 3 + a];
-        next.push(p[v * 3 + a] * 0.4 + (s / nbr[v].size) * 0.6);
-      }
-      set.forEach((v, i) => { for (let a = 0; a < 3; a++) p[v * 3 + a] = next[i * 3 + a]; });
-    }
+const plain = ['female', 'male'].reduce((p, s) => add(add(p, sexBase[s], 0.5), morphs.find((m) => m.name === `${s}:average:average`)!.d, 0.5), base.slice());
+/** The navel: the front-centre dent between crotch and chest. */
+const navel = new Set<number>();
+{
+  let best = -1, dent = 0;
+  for (let v = 0; v < BODY_VERTS; v++) {
+    const [x, y, z] = [base[v * 3], base[v * 3 + 1], base[v * 3 + 2]];
+    if (Math.abs(x) > 1.5 || z < 3 || y < -5 || y > 22) continue;
+    const mean = [...nbr[v]].reduce((s, n) => s + base[n * 3 + 2], 0) / nbr[v].size;
+    if (mean - z > dent) { dent = mean - z; best = v; }
+  }
+  if (best >= 0) navel.add(best);
 }
+/**
+ * Replaces a patch by the smoothest surface that continues the slope of the skin around it (a thin-plate fill). The
+ * result depends linearly on the surrounding vertices, so the same matrix works for the base mesh and for every morph.
+ */
+function plateFill(patch: Set<number>) {
+  const free = [...patch], at = new Map(free.map((v, i) => [v, i])), n = free.length;
+  const rows = [...ringGrow(patch, 1)].map((v) => ({ v, nb: [...nbr[v]] }));
+  const N = new Float64Array(n * n);
+  // Weights follow the real edge lengths of the average body, so tightly packed rings do not turn into a peak.
+  const coef = rows.map(({ v, nb }) => {
+    const len = nb.map((q) => Math.hypot(...[0, 1, 2].map((a) => plain[v * 3 + a] - plain[q * 3 + a])) + 0.03), sum = len.reduce((a, l) => a + 1 / l, 0);
+    // Bending energy per area: dividing by the local edge length keeps small faces from hiding sharp curvature.
+    const e = nb.length / len.reduce((a, l) => a + l, 0);
+    return [[v, e], ...nb.map((q, i) => [q, -e / len[i] / sum])] as [number, number][];
+  });
+  for (const c of coef) for (const [p, k] of c) for (const [q, m] of c) if (at.has(p) && at.has(q)) N[at.get(p)! * n + at.get(q)!] += k * m;
+  for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) {
+    let s = N[i * n + j];
+    for (let k = 0; k < j; k++) s -= N[i * n + k] * N[j * n + k];
+    N[i * n + j] = i === j ? Math.sqrt(s) : s / N[j * n + j];
+  }
+  return (p: Float64Array) => {
+    for (let a = 0; a < 3; a++) {
+      const r = new Float64Array(n);
+      for (const c of coef) {
+        let known = 0;
+        for (const [q, m] of c) if (!at.has(q)) known += m * p[q * 3 + a];
+        for (const [q, m] of c) if (at.has(q)) r[at.get(q)!] -= m * known;
+      }
+      for (let i = 0; i < n; i++) { for (let k = 0; k < i; k++) r[i] -= N[i * n + k] * r[k]; r[i] /= N[i * n + i]; }
+      for (let i = n - 1; i >= 0; i--) { for (let k = i + 1; k < n; k++) r[i] -= N[k * n + i] * r[k]; r[i] /= N[i * n + i]; }
+      free.forEach((v, i) => { p[v * 3 + a] = r[i]; });
+    }
+  };
+}
+const fills = [ringGrow(areola, 2), ringGrow(navel, 5), ringGrow(genital, 1)].map(plateFill);
+const mannequin = (p: Float64Array) => { for (const f of fills) f(p); };
 mannequin(base);
 for (const m of morphs) mannequin(m.d);
 

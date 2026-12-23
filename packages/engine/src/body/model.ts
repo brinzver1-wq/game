@@ -108,7 +108,7 @@ export interface Pose {
   arm: number;
 }
 /** Relaxed fitting-room stance. Arms are held slightly away so that sleeves and side seams stay visible. */
-export const STANDING: Pose = { arm: 17 };
+export const STANDING: Pose = { arm: 20 };
 
 export interface BodyMesh {
   /** Posed vertices in centimetres. y is up, the floor is y = 0, the body faces +z. */

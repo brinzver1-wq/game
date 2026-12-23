@@ -64,8 +64,10 @@ export function bottomPattern(f: BodyFrame, g: BottomSpec, ease = 2): PanelDef[]
       const wTop = lerp(HQ, WQ + 1, clamp(y / rise, 0, 1)), phi = (clamp(x / wTop, 0, 1.05) * Math.PI) / 2;
       const pelvis: V3 = [Math.max(0.15, a * Math.sin(phi)), Y, zc + (back ? zb - zc : zf - zc) * Math.pow(Math.max(0, Math.cos(phi)), 0.7)];
       const l = f.leg(Math.max(6, Math.min(Y, f.crotchY - 1))), half = lerp(HQ + ext, y < kneeY ? hemHalf : knee, clamp(-y / IN, 0, 1)) / 2;
-      const t = clamp((x - cx) / half, -1, 1), r = Math.min(l.rx + ease, l.x - 0.4);
-      const leg: V3 = [l.x + (t < 0 ? r : l.rx + ease) * Math.sin((t * Math.PI) / 2), Y, l.z + (back ? -1 : 1) * (l.rz + ease) * Math.cos((t * Math.PI) / 2)];
+      const t = clamp((x - cx) / half, -1, 1);
+      // Start as a tube with the garment's own circumference, so that wide legs do not have to unfold from around the ankle.
+      const tube = (half * 2) / Math.PI, grow = Math.max(1, tube / (0.5 * (l.rx + l.rz) + ease)), rx = (l.rx + ease) * grow, rz = (l.rz + ease) * grow, mx = Math.max(l.x, Math.min(rx + 0.5, l.x + 5)), inner = Math.min(rx, mx - 0.4);
+      const leg: V3 = [mx + (t < 0 ? inner : rx) * Math.sin((t * Math.PI) / 2), Y, l.z + (back ? -1 : 1) * rz * Math.cos((t * Math.PI) / 2)];
       const k = smoothstep(-3, 8, y), p: V3 = [lerp(leg[0], pelvis[0], k), lerp(leg[1], pelvis[1], k), lerp(leg[2], pelvis[2], k)];
       return [p[0] * side, p[1], p[2]];
     };
@@ -119,7 +121,7 @@ export function buildBottom(f: BodyFrame, g: BottomSpec, h: number): BottomBuild
       if (!done.has(p)) { done.add(p); const c = Math.cos((mesh.uv[i * 2] / (g.waist * 2)) * Math.PI * 2); attach.push({ i: p, y: y - WB + mesh.uv[i * 2 + 1] + (1 - c) * 0.9, k: 0.06 }); }
     } else if (mesh.uv[i * 2 + 1] < -1.5) side[p] = /L$/.test(panel.name) ? 1 : -1;
   }
-  for (const v of [...(mesh.seams.centreF ?? []), ...(mesh.seams.centreB ?? [])]) side[mesh.particle[v]] = 0;
+  for (const v of [...(mesh.seams.centreF?.[0] ?? []), ...(mesh.seams.centreB?.[0] ?? [])]) side[mesh.particle[v]] = 0;
   return { mesh, attach, side };
 }
 
@@ -132,7 +134,8 @@ export function buildSkirt(f: BodyFrame, g: SkirtSpec, h: number): BottomBuild {
     const Y = y0 + y, row = f.torso(Math.max(Y, f.crotchY)), leg = f.leg(Math.min(Y, f.crotchY - 1));
     const a = Math.max(row.a, Y < f.crotchY ? leg.x + leg.rx : 0) + ease, zf = row.front + ease, zb = row.back - ease, zc = (zf + zb) / 2;
     const w = y > -drop ? lerp(g.waist / 2, g.hip / 2, clamp(-y / drop, 0, 1)) : lerp(g.hip / 2, g.hem / 2, clamp((-y - drop) / (L - drop), 0, 1)), phi = (clamp(x / w, -1, 1) * Math.PI) / 2;
-    return [a * Math.sin(phi), Y, zc + (back ? zb - zc : zf - zc) * Math.pow(Math.max(0, Math.cos(phi)), 0.7)];
+    const grow = Math.max(1, ((w * 4) / Math.PI) / (a + (zf - zb) / 2));
+    return [a * grow * Math.sin(phi), Y, zc + (back ? zb - zc : zf - zc) * grow * Math.pow(Math.max(0, Math.cos(phi)), 0.7)];
   };
   const panel = (back: boolean): PanelDef => ({
     name: back ? 'back' : 'front', part: 'main', flip: back, place: place(back),
