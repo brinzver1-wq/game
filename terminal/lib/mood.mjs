@@ -49,9 +49,9 @@ async function shares() { const out = new Map(); await spark(EVERY, '2y', (y, r)
 /** While the US exchanges are open, the source leaves out the day before, for every share and every index. The answer for one day
  *  alone knows how it ended. all: the closes by symbol. */
 async function mended(spx, all) {
-  const days = spx.r.timestamp.map(iso), end = [...spx.m.keys()].sort().at(-1), i = days.indexOf(end) - 1, gap = days[i];
-  if (i < 0 || spx.m.has(gap)) return;
-  await spark([...all.keys()], '1d', (y, r) => { const m = all.get(y), t = r.meta.regularMarketTime, c = r.meta.chartPreviousClose; if (m && !m.has(gap) && c > 0 && t && iso(t) === end) m.set(gap, +c.toFixed(4)); });
+  const end = [...spx.m.keys()].sort().at(-1), gap = spx.r.timestamp.map(iso).filter(d => d < end).at(-1), open = [...all.keys()].filter(y => !all.get(y).has(gap));
+  if (!gap || !open.length) return;
+  await spark(open, '1d', (y, r) => { const t = r.meta.regularMarketTime, c = r.meta.chartPreviousClose; if (c > 0 && t && iso(t) === end) all.get(y).set(gap, +c.toFixed(4)); });
   if (!spx.m.has(gap)) throw new Error(`The day ${gap} is missing`);
 }
 async function sharesLong() { const out = new Map(); await each(EVERY, 10, async y => { const x = await chart(y, START).catch(() => null); if (x) out.set(y, x.m); }); return out; }
