@@ -626,7 +626,7 @@ function start(kept) {
   if (!LIVE) setInterval(paintList, 6e5);                                // what the foot of the list says about the next prices depends on the time
   if (LIVE) { setTimeout(() => { if (!asOf) oldQuotes('slow'); }, 4000); setInterval(poll, 10000); document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); }); }
 
-  addEventListener('hashchange', () => { if (fromHash()) { remember(); const P = slot(); act().show(BY_ID.get(P.s), P.tf); paintActive(); drawPage(); } });
+  addEventListener('hashchange', () => { if (fromHash()) { routed = location.hash; remember(); const P = slot(); act().show(BY_ID.get(P.s), P.tf); paintActive(); drawPage(); } });
   addEventListener('keydown', keys);
   const theme = () => requestAnimationFrame(() => { for (const p of panes) p.chart.setTheme(); themeMood(); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', theme);

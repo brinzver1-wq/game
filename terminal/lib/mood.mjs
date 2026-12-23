@@ -30,20 +30,29 @@ async function chart(y, since) {
   return { r, m: closes(r, r.indicators.quote[0].close) };
 }
 /** A fund with its dividends put back in, so that one which pays out every month does not seem to lose. */
-async function whole(y, since) {
-  const { r, m } = await chart(y, since), pay = new Map(), out = new Map(); let v = 1, before = 0;
+function whole({ r, m }) {
+  const pay = new Map(), out = new Map(); let v = 1, before = 0;
   for (const x of Object.values(r.events?.dividends || {})) pay.set(iso(x.date), x.amount);
   for (const [d, c] of [...m].sort((a, b) => (a[0] < b[0] ? -1 : 1))) { if (before) v *= (c + (pay.get(d) || 0)) / before; before = c; out.set(d, v); }
   return out;
 }
-/** Two years of closes for all shares, twenty in one request. */
-async function shares() {
-  const out = new Map(), parts = []; for (let i = 0; i < EVERY.length; i += 20) parts.push(EVERY.slice(i, i + 20));
+/** The answers for many symbols, twenty in one request. */
+async function spark(list, range, take) {
+  const parts = []; for (let i = 0; i < list.length; i += 20) parts.push(list.slice(i, i + 20));
   await each(parts, 6, async p => {
-    const j = await yahoo(`/v7/finance/spark?symbols=${p.map(encodeURIComponent).join(',')}&range=2y&interval=1d`);
-    for (const x of j.spark?.result || []) { const r = x.response?.[0]; if (r?.meta) out.set(x.symbol, closes(r, r.indicators?.quote?.[0]?.close || [])); }
+    const j = await yahoo(`/v7/finance/spark?symbols=${p.map(encodeURIComponent).join(',')}&range=${range}&interval=1d`);
+    for (const x of j.spark?.result || []) { const r = x.response?.[0]; if (r?.meta) take(x.symbol, r); }
   });
-  return out;
+}
+/** Two years of closes for all shares. */
+async function shares() { const out = new Map(); await spark(EVERY, '2y', (y, r) => out.set(y, closes(r, r.indicators?.quote?.[0]?.close || []))); return out; }
+/** While the US exchanges are open, the source leaves out the day before, for every share and every index. The answer for one day
+ *  alone knows how it ended. all: the closes by symbol. */
+async function mended(spx, all) {
+  const days = spx.r.timestamp.map(iso), end = [...spx.m.keys()].sort().at(-1), i = days.indexOf(end) - 1, gap = days[i];
+  if (i < 0 || spx.m.has(gap)) return;
+  await spark([...all.keys()], '1d', (y, r) => { const m = all.get(y), t = r.meta.regularMarketTime, c = r.meta.chartPreviousClose; if (m && !m.has(gap) && c > 0 && t && iso(t) === end) m.set(gap, +c.toFixed(4)); });
+  if (!spx.m.has(gap)) throw new Error(`The day ${gap} is missing`);
 }
 async function sharesLong() { const out = new Map(); await each(EVERY, 10, async y => { const x = await chart(y, START).catch(() => null); if (x) out.set(y, x.m); }); return out; }
 
@@ -77,13 +86,15 @@ let markets = null;                                // their long series are read
 export async function mood(saved, { daily = null, full = false } = {}) {
   const old = !full && saved?.step?.length > 600 && MEASURES.every(k => saved.raw?.[k]?.length === saved.step.length) ? { ...saved, days: daysOf(saved) } : null;
   if (old && Date.now() - Date.parse(old.days.at(-1)) > 200 * 864e5) return mood(null, { daily });
-  const since = old ? Math.floor(Date.now() / 1000) - 800 * 86400 : START, get = (y, f = whole) => f(y, since), close = y => chart(y, since).then(x => x.m);
-  const [spx, vix, vixNow, vix3m, hyg, iei, spy, ief, wild, calm, S] = await Promise.all([
-    chart('^GSPC', since), old ? close('^VIX') : bars('VIX', '1d').then(b => new Map(b.map(x => [x[0], x[4]]))), bars('VIX', '1d', true).catch(() => []), close('^VIX3M'),
-    get('HYG'), get('IEI'), get('SPY'), get('IEF'), get('SPHB'), get('SPLV'), old ? shares() : sharesLong(),
+  const since = old ? Math.floor(Date.now() / 1000) - 800 * 86400 : START, FUNDS = ['HYG', 'IEI', 'SPY', 'IEF', 'SPHB', 'SPLV'];
+  const [spx, vix, vixNow, vix3, S, ...funds] = await Promise.all([
+    chart('^GSPC', since), old ? chart('^VIX', since).then(x => x.m) : bars('VIX', '1d').then(b => new Map(b.map(x => [x[0], x[4]]))), bars('VIX', '1d', true).catch(() => []), chart('^VIX3M', since),
+    old ? shares() : sharesLong(), ...FUNDS.map(y => chart(y, since)),
   ]);
   if (S.size < EVERY.length * 0.95) throw new Error(`Only ${S.size} of ${EVERY.length} shares have prices`);
-  for (const b of vixNow) vix.set(b[0], b[4]);                      // at night the source leaves yesterday open: these bars have it
+  for (const b of vixNow) vix.set(b[0], b[4]);                      // these bars have yesterday, where the source leaves it out
+  await mended(spx, new Map([...S, ['^GSPC', spx.m], ['^VIX', vix], ['^VIX3M', vix3.m], ...FUNDS.map((y, i) => [y, funds[i].m])]));
+  const vix3m = vix3.m, [hyg, iei, spy, ief, wild, calm] = funds.map(whole);
   const days = [...spx.m.keys()].sort(), n = days.length, last = n - 1, on = m => onto(days, m), P = on(spx.m), V = on(vix), V3 = on(vix3m);
   const M = new Map([...S].map(([y, m]) => [y, marks(on(m))])), of = list => list.map(y => M.get(y)).filter(Boolean), all = of(US);
   const share = (list, k, i) => { let s = 0, c = 0; for (const x of list) { const v = x[k][i]; if (v === v) { s += v; c++; } } return c ? s / c * 100 : NaN; };
