@@ -9,6 +9,7 @@ import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SYMBOLS, BY_ID } from './public/js/symbols.js';
 import { bars, toCsv, quotes, news } from './lib/feeds.mjs';
+import { mood } from './lib/mood.mjs';
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), 'public');
 const PORT = +process.env.PORT || 4600, HOST = process.env.HOST || '127.0.0.1';
@@ -26,6 +27,10 @@ function cached(key, ms, make) {
 }
 const AGE = new Map([['5m', 6e4], ['1h', 3e5], ['1d', 9e5]]);
 const series = (s, i, tail) => cached(`${s}|${i}|${tail}`, tail ? 5000 : AGE.get(i), async () => toCsv(await bars(s, i, tail), BY_ID.get(s).dec));
+
+/** Market sentiment. The stored file holds the past, and after that the last answer does. */
+let past = null;
+const feeling = () => cached('mood', 24e4, async () => JSON.stringify(past = await mood(past || await readFile(join(ROOT, 'data/mood.json'), 'utf8').then(JSON.parse).catch(() => null))));
 
 // ---- Claude, through the Claude Code command line if it is installed here
 const claude = spawnSync('claude', ['--version'], { stdio: 'ignore', shell: process.platform === 'win32' }).status === 0;
@@ -52,6 +57,7 @@ async function api(url, req, res) {
       return [200, TYPE['.csv'], await series(s, i, url.searchParams.has('tail'))];
     }
     case '/api/quotes': return [200, TYPE['.json'], await cached('quotes', 5000, async () => JSON.stringify({ at: Date.now(), q: await quotes(SYMBOLS.map(x => x.s)) }))];
+    case '/api/mood': return [200, TYPE['.json'], await feeling()];
     case '/api/news': return BY_ID.has(s) ? [200, TYPE['.json'], await cached('news|' + s, 3e5, async () => JSON.stringify({ news: await news(s) }))] : [400, 'text/plain', 'Unknown symbol'];
     case '/api/claude': {
       if (req.method === 'GET') return [200, TYPE['.json'], JSON.stringify({ ready: claude })];
@@ -83,6 +89,10 @@ createServer(async (req, res) => {
     else if (ODD.has(e.code) || e instanceof URIError || e instanceof SyntaxError) send(400, 'text/plain', 'This address or request makes no sense');
     else send(502, 'text/plain', String(e.message));
   }
+}).on('error', e => {
+  if (e.code !== 'EADDRINUSE') throw e;
+  console.error(`Port ${PORT} is taken, most likely by a terminal that is still running. Close that one first (Ctrl+C in its window), or start this one on another port, for example: PORT=${PORT + 1} npm start`);
+  process.exit(1);
 }).listen(PORT, HOST, () => {
   for (const x of SYMBOLS) if (x.isin) series(x.s, '5m', false).catch(() => {});      // the first start collects a year of trades from Ljubljana, so begin now
   console.log(`Trading terminal: http://${HOST === '127.0.0.1' ? 'localhost' : HOST}:${PORT}\nClaude updates: ${claude ? 'on, through Claude Code on this computer' : 'off (install Claude Code to turn them on)'}`);

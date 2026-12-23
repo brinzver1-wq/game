@@ -1,10 +1,11 @@
-// Checks every briefing, projection and weekly pick against the saved prices: node scripts/check.mjs
+// Checks every briefing, projection, weekly pick and the sentiment page against the saved prices: node scripts/check.mjs
 // Prints problems and exits with 1 if there are any.
 
 import { readFile, readdir } from 'node:fs/promises';
 import { SYMBOLS, BY_ID } from '../public/js/symbols.js';
 import { parseBars, tradeDay } from '../public/js/data.js';
 import { dailyStats, HORIZON } from '../public/js/stats.js';
+import { MEASURES, daysOf, score, back, priceMood } from '../public/js/moodmath.js';
 
 const dir = new URL('../public/data/', import.meta.url), bad = [], note = [];
 const read = async p => readFile(new URL(p, dir), 'utf8').catch(() => null);
@@ -67,7 +68,33 @@ else {
     for (const x of p.src || []) if (!https(x.url)) bad.push(`week ${p.s}: bad link`);
   }
 }
+// Sentiment: the numbers are complete, belong to the day of the prices and agree with them, and the text is up to date.
+const M = JSON.parse(await read('mood.json') || 'null'), T = JSON.parse(await read('notes/mood.json') || 'null'), gone = t => bad.push('sentiment: ' + t);
+if (!M) gone('no numbers');
+else {
+  const D = daysOf(M), n = D.length, S = score(M.raw), es = parseBars(await read('bars/ES-1d.csv') || 't,o,h,l,c,v'), us = parseBars(await read('bars/JPM-1d.csv') || 't,o,h,l,c,v'), iso = t => new Date(t * 1000).toISOString().slice(0, 10);
+  if (D.some((d, i) => i && d <= D[i - 1])) gone('days out of order');
+  for (const k of MEASURES) { if (M.raw[k].length !== n) gone(`${k}: ${M.raw[k].length} values for ${n} days`); if (M.raw[k].slice(-600).some(v => v === null)) gone(`${k}: a gap in the last two years`); }
+  if (M.spx.length !== n || M.spx.some(v => !(v > 0))) gone('S&P 500 incomplete');
+  if (!(S.all[n - 1] >= 0 && S.all[n - 1] <= 100)) gone('no score');
+  if (us.n && D[n - 1] !== iso(us.t[us.n - 1])) gone(`ends on ${D[n - 1]}, US shares on ${iso(us.t[us.n - 1])}`);
+  const c = new Map(Array.from(es.t, (t, i) => [iso(t), es.c[i]])); for (let i = n - 250; i < n; i++) if (c.has(D[i]) && Math.abs(M.spx[i] / c.get(D[i]) - 1) > 0.025) gone(`S&P 500 ${M.spx[i]} on ${D[i]}, the futures closed at ${c.get(D[i])}`);
+  const B = M.breadth; if (B.n < 480 || B.up + B.down + B.flat < 480 || [...B.a20, ...B.a50, ...B.a200].some(v => !(v >= 0 && v <= 100))) gone('breadth incomplete');
+  if (M.groups.length !== 13 || M.groups.some(g => !(g.n > 10) || g.r === null || g.d === null)) gone('groups incomplete');
+  if (M.markets.length !== 11) gone(`${M.markets.length} markets`);
+  for (const m of M.markets) {
+    const b = parseBars(await read(`bars/${m.s}-1d.csv`) || 't,o,h,l,c,v'), year = BY_ID.get(m.s).type === 'crypto' ? 365 : 252, from = Math.max(0, b.n - 3 * year), v = priceMood(Array.from(b.c).slice(from), year, m.s === 'US10Y'), ds = Array.from(b.t, iso).slice(from), i = v.length - 1;
+    for (const [k, j] of [['v', i], ['w', back(ds, i, { d: 7 })], ['m', back(ds, i, { m: 1 })]]) if (!(Math.abs(v[j] - m[k]) < 0.4)) gone(`${m.s}: mood ${m[k]}, from its prices ${v[j]?.toFixed(1)}`);
+  }
+}
+if (!T) gone('no text');
+else {
+  if (T.at.slice(0, 10) !== today) gone(`text from ${T.at.slice(0, 10)}`);
+  if (T.drives.length < 3 || T.drives.some(d => ![1, 0, -1].includes(d.dir) || !d.src.length || d.src.some(x => !https(x.url)))) gone('a reason without direction or source');
+  if (!T.up.length || !T.down.length || T.polls.length < 6) gone('text is thin');
+  for (const p of T.polls) if (!isDay(p.d) || p.d > today || Date.parse(today) - Date.parse(p.d) > 45 * 864e5 || !https(p.url) || !p.src || !p.val || !p.note || !['fear', 'neutral', 'greed'].includes(p.tone)) gone(`survey incomplete or old: ${p.name} ${p.d}`);
+}
 for (const f of await readdir(new URL('notes/', dir)).catch(() => [])) { const t = await read('notes/' + f); if (/placeholder|lorem|TODO/i.test(t) || /\b(NaN|undefined|Infinity|null)\b/.test(t)) bad.push(`${f}: unfinished text`); }
 if (note.length) console.log('Outside the usual range (needs a reason in the text):\n  ' + note.join('\n  '));
-console.log(bad.length ? 'Problems:\n  ' + bad.join('\n  ') : `All ${SYMBOLS.length} instruments and the weekly list check out.`);
+console.log(bad.length ? 'Problems:\n  ' + bad.join('\n  ') : `All ${SYMBOLS.length} instruments, the weekly list and the sentiment page check out.`);
 process.exitCode = bad.length ? 1 : 0;

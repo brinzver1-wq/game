@@ -229,6 +229,33 @@ export async function week(known, draft, { signal, say, keep } = {}) {
   return { r: done.length < 12 ? null : { ...w, picks: done }, left: open().length, cut };
 }
 
+/** The text of the sentiment page: what drives the mood, what would change it, and what surveys and other indicators say. */
+export async function mood(f, old, { signal, say } = {}) {
+  const { r, whole } = await get(`Today: ${today()}
+You write the page on overall market sentiment. These numbers are already on it, worked out from prices:
+${f}
+Last text, for context only (it may be out of date): ${JSON.stringify({ head: old?.head, lead: old?.lead, polls: old?.polls?.map(p => `${p.d} ${p.name}: ${p.val}`) })}
+
+Search for the newest readings of: CNN Fear & Greed Index, AAII investor survey, NAAIM exposure index, Cboe put/call ratio, BofA global fund manager survey, fund flows, crypto fear and greed index. Then search for what moved the mood in the last days.
+
+${rules()}
+
+${ONE}
+{
+ "head": "the mood in one line of at most 60 characters",
+ "lead": "3 sentences: how the market feels now, what changed, and where the different signs disagree",
+ "drives": [{"h":"short title","b":"2 sentences: the fact with its number, and why it matters for the mood","dir":1 | 0 | -1,"src":[{"t":"publisher","url":"https://..."}]}],
+ "up": ["2 or 3 dated events or levels that would lift the mood"],
+ "down": ["2 or 3 that would darken it"],
+ "polls": [{"name":"name of the survey or indicator","d":"YYYY-MM-DD","val":"the reading and the one before it, at most 70 characters","tone":"fear" | "neutral" | "greed","note":"what it measures and what this reading says, 1 or 2 sentences","src":"publisher","url":"https://..."}]
+}
+drives: 3 or 4, most important first. dir: 1 lifts the mood, -1 weighs on it, 0 mixed.
+polls: 6 to 8, each with the date of the reading itself. Leave out a reading older than six weeks.
+The score on the page is worked out differently from the CNN index. If the two differ, say so in the note instead of correcting one.
+Keep the whole object under 5,500 characters.`, 'head', (x, all) => { const m = cleanMood(x); if (!all && m.polls.length < 3) throw bad(); return m; }, { signal, say, onText: follow(say, /"name"\s*:/g, 'indicator') });
+  return { r, whole };
+}
+
 const PAGE_RULES = `Rules:
 - You cannot search the web here. Answer only from the figures and texts above. If they do not hold the answer, say so in one sentence.
 - Plain English, short sentences, exact numbers. No hype, no advice to buy or sell.
@@ -307,6 +334,15 @@ export function cleanProj(r, px) {
     px, m1: one(r?.m1), m6: one(r?.m6), y1: one(r?.y1),
     up: list(r.up, x => str(x, 300), 5), down: list(r.down, x => str(x, 300), 5), flip: str(r.flip, 500),
     src: sources(r.src, 8),
+  };
+}
+
+export function cleanMood(r) {
+  const drives = list(r?.drives, d => (str(d?.h) && str(d.b) ? { h: str(d.h, 90), b: str(d.b, 700), dir: Math.sign(+d.dir || 0), src: sources(d.src, 3) } : null), 5);
+  if (!str(r?.head) || !str(r.lead) || drives.length < 2) throw bad();
+  return {
+    head: str(r.head, 110), lead: str(r.lead, 900), drives, up: list(r.up, x => str(x, 300), 4), down: list(r.down, x => str(x, 300), 4),
+    polls: list(r.polls, p => (str(p?.name) && day(p.d) && str(p.val) && url(p.url) ? { name: str(p.name, 80), d: day(p.d), val: str(p.val, 140), tone: ['fear', 'greed'].includes(p.tone) ? p.tone : 'neutral', note: str(p.note, 500), src: str(p.src, 60), url: url(p.url) } : null), 10),
   };
 }
 

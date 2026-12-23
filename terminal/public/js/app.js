@@ -6,6 +6,8 @@ import { EMA_SET, cleanDraws, fmtPrice, fmtPct, fmtMove, fmtFull } from './chart
 import { Pane, TF_LABEL } from './panes.js';
 import { Panel, TABS, stamp, company, busyLine } from './panel.js';
 import { renderWeek, tickWeek } from './week.js';
+import { renderMood, readMood, moodFacts, themeMood } from './mood.js';
+import { ZONES, zone } from './moodmath.js';
 import { dailyStats, trend, weekLine, HORIZON } from './stats.js';
 import { h, fill, icon, spark, $ } from './dom.js';
 import { local, keep, load, save, connect } from './store.js';
@@ -18,13 +20,14 @@ const BASE = {
   panes: [{ s: 'NQ', tf: 'D' }, { s: 'NVDA', tf: '1h' }, { s: 'ES', tf: '1h' }, { s: 'GC', tf: '1h' }],
   opts: { type: 'candles', log: false, ema: { 9: true, 20: true, 100: true, 200: true }, vol: true, vp: 'visible', vwap: false, rsi: false, levels: true, proj: false, magnet: true },
 };
-const MOB = [['chart', 'Chart'], ['brief', 'Briefing'], ['proj', 'Projections'], ['week', 'This week'], ['list', 'Symbols']];
+const MOB = [['chart', 'Chart'], ['brief', 'Briefing'], ['proj', 'Projections'], ['week', 'This week'], ['mood', 'Sentiment'], ['list', 'Symbols']];
+const PAGES = { week: '#week', mood: '#sentiment' };                       // the views that take the place of the chart, and their address
 /** The saved state of the page. What is unknown or damaged falls back to the default, so an old entry can never break the page. */
 function mend(x) {
   const obj = v => (v && typeof v === 'object' ? v : {}), one = (v, all, d) => (all.includes(v) ? v : d), yes = (v, d) => (typeof v === 'boolean' ? v : d);
   x = obj(x); const o = obj(x.opts), D = BASE.opts;
   return {
-    view: one(x.view, ['chart', 'week'], BASE.view), tab: one(x.tab, TABS.map(t => t[0]), BASE.tab), mob: one(x.mob, MOB.map(m => m[0]), BASE.mob),
+    view: one(x.view, ['chart', ...Object.keys(PAGES)], BASE.view), tab: one(x.tab, TABS.map(t => t[0]), BASE.tab), mob: one(x.mob, MOB.map(m => m[0]), BASE.mob),
     layout: one(x.layout, [1, 2, 4], BASE.layout), active: one(x.active, [0, 1, 2, 3], BASE.active), tz: one(x.tz, ['exchange', 'local'], BASE.tz), rail: yes(x.rail, BASE.rail),
     shut: GROUPS.filter(g => Array.isArray(x.shut) && x.shut.includes(g)),
     panes: BASE.panes.map((d, i) => { const p = obj(obj(x.panes)[i]); return BY_ID.has(p.s) && TF_KEYS.includes(p.tf) ? { s: p.s, tf: p.tf } : { ...d }; }),
@@ -37,7 +40,7 @@ function mend(x) {
 const S = mend(local('ui', {}));
 const remember = () => keep('ui', S);
 
-let quotes = {}, facts = {}, asOf = 0, cut = false, week, panes = [];     // cut: the live feed does not answer, or has not yet ('slow')
+let quotes = {}, facts = {}, asOf = 0, cut = false, week, mood, moodText, moodAt = 0, panes = [];     // cut: the live feed does not answer, or has not yet ('slow')
 const notes = new Map(), wires = new Map(), wiredAt = new Map(), jobs = new Map(), messages = new Map();
 const narrow = matchMedia('(max-width: 859px)'), mid = matchMedia('(max-width: 1179px)');
 
@@ -68,7 +71,7 @@ function note(s) {
   return notes.get(s);
 }
 /** Something saved earlier, put through the same check as a fresh answer. A damaged entry counts as missing. */
-const CHECK = { draw: cleanDraws, brief: AI.cleanBrief, proj: v => AI.cleanProj(v, v.px), week: v => AI.cleanWeek(v, SYMBOLS.map(s => s.s + ' ').join('\n')) };
+const CHECK = { draw: cleanDraws, brief: AI.cleanBrief, proj: v => AI.cleanProj(v, v.px), week: v => AI.cleanWeek(v, SYMBOLS.map(s => s.s + ' ').join('\n')), mood: AI.cleanMood };
 function sound(id, v) {
   const kind = id.split('.')[0];
   try { const r = CHECK[kind](v); return kind === 'draw' ? r : ms(v.at) > 0 && ms(v.at) < Date.now() + 864e5 ? { ...r, at: ms(v.at) } : undefined; } catch { return undefined; }
@@ -103,7 +106,7 @@ function build() {
   const tab = (k, label, fn) => h('button', { type: 'button', data: { k }, onclick: fn }, label);
   el.price = h('b', { class: 'px' }); el.chg = h('span', { class: 'chg' }); el.when = h('span', { class: 'mute when' }); el.ext = h('span', { class: 'ext' });
   el.symBtn = h('button', { class: 'sym', type: 'button', id: 'symbol', title: 'Change symbol (just start typing)', onclick: () => openSearch() }, el.symS = h('b'), el.symN = h('span'), icon('down'));
-  el.views = h('nav', { class: 'seg views', 'aria-label': 'View' }, tab('chart', 'Chart', () => setView('chart')), tab('week', 'This week', () => setView('week')));
+  el.views = h('nav', { class: 'seg views', 'aria-label': 'View' }, tab('chart', 'Chart', () => setView('chart')), tab('week', 'This week', () => setView('week')), el.moodTab = tab('mood', 'Sentiment', () => setView('mood')));
   el.listBtn = h('button', { class: 'sq list-btn', type: 'button', title: 'Symbols', 'aria-label': 'Symbols', onclick: () => document.body.classList.toggle('list-open') }, icon('list'));
   el.top = h('header', { class: 'top' }, el.listBtn, el.symBtn, h('div', { class: 'quote' }, el.price, el.chg, el.ext, el.when), el.layouts = h('div', { class: 'layouts', role: 'group', 'aria-label': 'Charts on screen' }, [[1, 'one', 'One chart'], [2, 'two', 'Two charts'], [4, 'four', 'Four charts']].map(([n, ic, t]) => h('button', { type: 'button', class: 'sq', data: { n }, title: t, 'aria-label': t, onclick: () => setLayout(n) }, icon(ic)))), el.views);
 
@@ -124,9 +127,10 @@ function build() {
   el.list = h('nav', { class: 'list', 'aria-label': 'Symbols' });
   el.scrim = h('div', { class: 'scrim', onclick: () => document.body.classList.remove('list-open') });
   el.side = h('aside', { class: 'side', 'aria-label': 'Briefing and projections' });
-  el.week = h('main', { class: 'weekview', tabindex: '-1' });
-  el.mob = h('nav', { class: 'mob', 'aria-label': 'Sections' }, MOB.map(([k, l]) => tab(k, l, () => setMob(k))));
-  fill(document.body, el.top, h('div', { class: 'app' }, el.list, el.stage, el.side, el.week, el.scrim), el.mob);
+  el.week = h('main', { class: 'page weekview', tabindex: '-1' });
+  el.mood = h('main', { class: 'page moodview', tabindex: '-1' });
+  el.mob = h('nav', { class: 'mob', 'aria-label': 'Sections' }, MOB.map(([k, l]) => tab(k, k === 'week' ? [h('span', { class: 'lg', text: 'This ' }), 'week'] : l, () => setMob(k))));
+  fill(document.body, el.top, h('div', { class: 'app' }, el.list, el.stage, el.side, el.week, el.mood, el.scrim), el.mob);
   buildList();
   buildSearch();
 }
@@ -300,10 +304,12 @@ function toggleProj() {
 
 // ---------------------------------------------------------------- views and routing
 
-function setView(v) { S.view = v; S.mob = v === 'week' ? 'week' : 'chart'; remember(); paintBar(); route(); if (v === 'week') drawWeek(); }
+function setView(v) { S.view = v; S.mob = v in PAGES ? v : 'chart'; remember(); paintBar(); route(); drawPage(); }
+/** Draw the page that stands in for the chart, if one is open. */
+function drawPage() { if (S.view === 'week') drawWeek(); else if (S.view === 'mood') { drawMood(); loadMood(); } }
 function setMob(k) {
   document.body.classList.remove('list-open');
-  if (k === 'week') return setView('week');
+  if (k in PAGES) return setView(k);
   S.view = 'chart'; S.mob = k; remember();
   if (k === 'brief' || k === 'proj') S.tab = k;
   paintBar(); drawPanel(); route();
@@ -311,7 +317,7 @@ function setMob(k) {
 }
 let routed = '';
 function route() {
-  const want = S.view === 'week' ? '#week' : '#' + cur().s;
+  const want = PAGES[S.view] || '#' + cur().s;
   if (want === location.hash) return;
   routed = want;
   try { history.replaceState(null, '', want); } catch { /* not allowed in this frame */ }
@@ -319,7 +325,8 @@ function route() {
 function fromHash() {
   const k = decodeURIComponent(location.hash.slice(1));
   if (k === routed.slice(1) && routed) return false;
-  if (k === 'week') { S.view = 'week'; S.mob = 'week'; return true; }
+  const page = Object.keys(PAGES).find(p => PAGES[p] === '#' + k.toLowerCase());
+  if (page) { S.view = S.mob = page; return true; }
   if (BY_ID.has(k.toUpperCase())) { S.view = 'chart'; S.mob = 'chart'; slot().s = k.toUpperCase(); return true; }
   return false;
 }
@@ -339,8 +346,8 @@ function makePanel() {
     openWeek: () => setView('week'),
   });
 }
-/** The reader has text selected in the panel: do not redraw it now. */
-const reading = () => { const s = document.getSelection(); return !!s && !s.isCollapsed && el.side.contains(s.anchorNode); };
+/** The reader has text selected in the panel or on the page: do not redraw it now. */
+const reading = (where = el.side) => { const s = document.getSelection(); return !!s && !s.isCollapsed && where.contains(s.anchorNode); };
 /** Live headlines, asked for again after five minutes. */
 function wire(sym) {
   if (!LIVE || Date.now() - (wiredAt.get(sym.s) || 0) < 3e5) return;
@@ -378,6 +385,31 @@ function setWeek(w) {
   if (!week || w.at > week.at) { week = w; if (S.view === 'week') drawWeek(); }
 }
 
+// ---------------------------------------------------------------- sentiment
+
+function drawMood() {
+  renderMood(el.mood, { data: mood, text: moodText, ai: AI.canSearch(), job: jobs.get('mood'), message: messageOf('mood'), open: openSymbol, refresh: refreshMood });
+}
+/** The stored numbers at once, and in live mode fresh ones every few minutes. They are worked out from 500 companies, which takes some seconds. */
+let moodBusy = false;
+async function loadMood() {
+  if (moodBusy || (moodAt && !LIVE) || Date.now() - moodAt < (S.view === 'mood' ? 3e5 : 9e5)) return;
+  if (S.view !== 'mood' && !el.moodTab.offsetParent) return;            // on a phone nobody sees the number in the tab
+  moodBusy = true;
+  const take = d => { try { const m = readMood(d); if (!(m.v >= 0) || mood?.at > m.at) return; mood = m; } catch { return; } paintMoodTab(); if (S.view === 'mood' && !reading(el.mood)) drawMood(); };
+  if (!mood) { const d = await getJson('data/mood.json'); if (d) take(d); else if (!LIVE) { mood = null; if (S.view === 'mood') drawMood(); } }
+  if (LIVE) { const d = await getJson('api/mood', 90000); if (d) take(d); else if (!mood) { mood = null; if (S.view === 'mood') drawMood(); } }
+  moodAt = Date.now(); moodBusy = false;
+}
+function paintMoodTab() {
+  fill(el.moodTab, 'Sentiment', h('span', { class: 'm-tab', text: Math.round(mood.v) })); el.moodTab.title = `Score ${Math.round(mood.v)} of 100: ${ZONES[zone(mood.v)][1].toLowerCase()}`;
+}
+function setMoodText(t) {
+  if (!t) return;
+  t.at = ms(t.at);
+  if (!moodText || t.at > moodText.at) { moodText = t; if (S.view === 'mood') drawMood(); }
+}
+
 // ---------------------------------------------------------------- Claude
 
 async function factText(sym) {
@@ -393,7 +425,7 @@ Realised volatility: ${(s.vol * 100).toFixed(0)}% a year. One-standard-deviation
 const nyStamp = () => new Date(asOf || Date.now()).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'America/New_York' }) + ' New York time';
 /** A good result is said for two minutes, a problem until the next try. */
 const messageOf = key => { const m = messages.get(key); return m && !(m.ok && Date.now() - m.at > 120000) ? m : null; };
-const UPDATED = () => 'Updated with today’s news.' + (LIVE ? '' : ` The prices on this page are still from ${stamp(asOf)}: they change only when the page itself gets a new version.`);
+const UPDATED = key => 'Updated with today’s news.' + (LIVE ? '' : ` The ${key === 'mood' ? 'numbers' : 'prices'} on this page are still from ${stamp(asOf)}: they change only when the page itself gets a new version.`);
 
 /** One update by Claude. `work(signal, say)` resolves to a problem to report, or to nothing when all went well. */
 async function run(key, first, work, paint) {
@@ -402,7 +434,7 @@ async function run(key, first, work, paint) {
   jobs.set(key, J); messages.delete(key); paint();
   let m, ok = false;
   try { m = await work(ctl.signal, t => { J.note = t; showJobs(); }); ok = !m; } catch (e) { m = AI.explain(e); }
-  if (ok || m) messages.set(key, { text: m || UPDATED(), ok, at: Date.now() });
+  if (ok || m) messages.set(key, { text: m || UPDATED(key), ok, at: Date.now() });
   jobs.delete(key); paint();
 }
 /** What Claude is doing and for how long, written into the lines on screen. Nothing else is drawn again, so nobody is disturbed. */
@@ -436,6 +468,13 @@ function refreshWeek() {
     if (r) { r.at = Date.now(); save('week', r); setWeek(r); }
     return !left ? '' : `${AI.explain(cut, '') || 'Claude left some stocks out.'} ${r ? `The new list is here, but ${left} of the 20 stocks are missing.` : 'The old list stays for now.'} What Claude has written is kept: press “Update with Claude” to finish the list.`;
   }, () => { if (S.view === 'week') drawWeek(); });
+}
+function refreshMood() {
+  return run('mood', 'Claude is searching the web. This takes a minute or two, and you can go back to the charts in the meantime.', async (signal, say) => {
+    const { r, whole } = await AI.mood(mood ? moodFacts(mood) : 'The numbers of this page are not available.', moodText, { signal, say });
+    r.at = Date.now(); save('mood', r); setMoodText(r);
+    return whole ? '' : 'Claude’s answer broke off before the end, so this is shorter than usual. Press the button again for a full one.';
+  }, () => { if (S.view === 'mood') drawMood(); });
 }
 async function askClaude(q) {
   const sym = cur(), ctl = new AbortController(), a = { q, text: '', stop: () => ctl.abort() };
@@ -519,9 +558,10 @@ async function poll() {
   asking = true;
   try { await loadQuotes(); } finally { asking = false; }
   if (S.view === 'week') tickWeek(el.week, { week, quotes, outside });
+  else if (S.view === 'mood') { /* its numbers come every few minutes: loadMood */ }
   else if (S.tab === 'brief') wire(cur());
   else if (!reading()) drawPanel();
-  pull();
+  loadMood(); pull();
 }
 function pull() {
   // The bars on screen every time. Once a minute also the finer ones behind the volume profile and the daily ones behind the levels.
@@ -538,16 +578,18 @@ function start(kept) {
   paintBar(); reveal('center');
   const levels = () => { for (const p of panes) if (p.sym) p.enrich(p.sym, p.tf, p.token); };
   loadQuotes().then(() => { drawPanel(); levels(); if (S.view === 'week') drawWeek(); if (LIVE) pull(); });
+  setTimeout(loadMood, S.view === 'mood' ? 0 : 1500);                   // the chart goes first
   getJson('data/facts.json').then(f => { if (f) { facts = f; if (S.tab === 'stats') drawPanel(); } });
-  if (S.view === 'week') drawWeek();
-  setWeek(stored('week'));
+  drawPage();
+  setWeek(stored('week')); setMoodText(stored('mood'));
+  getJson('data/notes/mood.json').then(setMoodText);
   getJson('data/notes/week.json').then(w => { if (w) setWeek(w); else if (!week) week = null; if (S.view === 'week') drawWeek(); drawPanel(); levels(); });
   onBars((s, base) => { freshen(s, base); for (const p of panes) if (p.sym?.s === s) p.update(base); });
   if (LIVE) { setTimeout(() => { if (!asOf) oldQuotes('slow'); }, 4000); setInterval(poll, 10000); document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); }); }
 
-  addEventListener('hashchange', () => { if (fromHash()) { remember(); const P = slot(); act().show(BY_ID.get(P.s), P.tf); paintActive(); if (S.view === 'week') drawWeek(); } });
+  addEventListener('hashchange', () => { if (fromHash()) { remember(); const P = slot(); act().show(BY_ID.get(P.s), P.tf); paintActive(); drawPage(); } });
   addEventListener('keydown', keys);
-  const theme = () => requestAnimationFrame(() => { for (const p of panes) p.chart.setTheme(); });
+  const theme = () => requestAnimationFrame(() => { for (const p of panes) p.chart.setTheme(); themeMood(); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', theme);
   new MutationObserver(theme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class', 'style'] });
   document.fonts?.ready.then(theme);
@@ -558,10 +600,11 @@ function start(kept) {
   for (const [s, q] of kept?.typed || []) panel.typed.set(s, q);
   window.claude?.hot?.snapshot?.(() => ({ typed: [...panel.typed] }));
 
-  AI.ready().then(ok => { if (ok) { drawPanel(); if (S.view === 'week') drawWeek(); } });
+  AI.ready().then(ok => { if (ok) { drawPanel(); drawPage(); } });
   connect((id, v) => {
     const [kind, s] = id.split('.');
     if (kind === 'week') setWeek(sound(id, v));
+    else if (kind === 'mood') setMoodText(sound(id, v));
     else if (kind === 'draw') { for (const p of panes) if (p.sym?.s === s) p.chart.setDrawings(sound(id, v)); }
     else if (kind === 'brief' || kind === 'proj') { if (notes.has(s)) { applySaved(s); noteChanged(s); } }
   });

@@ -1,0 +1,148 @@
+{
+ "at": "2026-12-23T11:37:13Z",
+ "head": "The panic is over, but confidence has not come back",
+ "lead": "A week ago the score stood at 8, now it is at 39. Options are calm again, and on Tuesday more companies rose than fell, although chip shares dropped sharply. But more than half of the 500 largest companies are still below their average of 50 days, money keeps leaving US equity funds, and buyers of risky bonds stay careful. So the fear has eased, but few are buying with conviction.",
+ "drives": [
+  {
+   "h": "Options are calm again",
+   "b": "The VIX closed at 17.4 on Tuesday. During the crash of 20 November it reached 40.0, and in December 28.0. On Monday it had its lowest close in ten weeks. Traders pay little for protection, just before an inflation report.",
+   "dir": 1,
+   "src": [
+    {
+     "t": "CNW via Yahoo Finance",
+     "url": "https://finance.yahoo.com/markets/stocks/articles/stocks-surge-end-volatility-gauges-171600035.html"
+    }
+   ]
+  },
+  {
+   "h": "Tuesday’s fall hit chips, not the whole market",
+   "b": "Congress has passed tighter export rules for AI chips. On Tuesday the chip index lost 4.6% and the Nasdaq 100 1.3%, yet 292 of the 500 largest companies rose and only 205 fell. In a real panic nearly everything falls.",
+   "dir": 0,
+   "src": [
+    {
+     "t": "NBC News",
+     "url": "https://www.nbcnews.com/business/economy/house-passes-ai-chip-export-limits-trump-nvidia-rcna615847"
+    },
+    {
+     "t": "The Motley Fool",
+     "url": "https://www.fool.com/coverage/stock-market-today/2026/12/22/stock-market-today-dec-22-ai-stocks-tumble-as-congress-passes-sweeping-china-chip-restrictions/"
+    }
+   ]
+  },
+  {
+   "h": "Interest rates keep pressing",
+   "b": "The ten-year yield closed at 5.01% on Tuesday, and traders see about an 85% chance of another rate rise on 27 January. At 5% a year without risk, shares have to offer more.",
+   "dir": -1,
+   "src": [
+    {
+     "t": "CNBC",
+     "url": "https://www.cnbc.com/2026/12/22/us-treasury-yields-investors-key-inflation-gauge.html"
+    }
+   ]
+  },
+  {
+   "h": "Households have noticed",
+   "b": "US consumer confidence fell from 102.4 in November to 92.2 in December, when about 102 was expected. The Conference Board thinks that losses on the stock market and higher interest rates are probable reasons.",
+   "dir": -1,
+   "src": [
+    {
+     "t": "Conference Board",
+     "url": "https://www.prnewswire.com/news-releases/us-consumer-confidence-retreated-in-december-302973651.html"
+    }
+   ]
+  }
+ ],
+ "up": [
+  "Core inflation of 0.2% or less in the report of 23 December",
+  "S&P 500 futures above 7,462, their 100-day average",
+  "No signature from President Trump under the chip bill by about 2 January"
+ ],
+ "down": [
+  "Core inflation of 0.3% or more: it would make the rate rise in January almost certain",
+  "A signature under the chip bill and an answer from China, just before the trade truce ends on 10 January",
+  "S&P 500 futures below 6,922, the low of December"
+ ],
+ "polls": [
+  {
+   "name": "CNN Fear & Greed Index",
+   "d": "2026-12-22",
+   "val": "44 of 100, after 43 the day before",
+   "tone": "fear",
+   "note": "Seven measures from US shares, bonds and options. It was at 9.7 on 20 November. It is close to the score on this page, but partly made of other things, such as put and call options.",
+   "src": "Benzinga",
+   "url": "https://www.benzinga.com/markets/market-summary/26/12/64396859/nasdaq-snaps-four-session-rally-as-chip-stocks-fall-greed-index-remains-in-fear-zone"
+  },
+  {
+   "name": "AAII survey of private investors",
+   "d": "2026-12-16",
+   "val": "39.2% optimists, 40.2% pessimists",
+   "tone": "neutral",
+   "note": "Where will shares be in six months? A week earlier it was 41.5% to 35.8%. In the long run 37.5% are optimists and 31.5% pessimists, so doubt is still larger than usual.",
+   "src": "AAII",
+   "url": "https://www.aaii.com/sentimentsurvey"
+  },
+  {
+   "name": "Bank of America fund manager survey",
+   "d": "2026-12-10",
+   "val": "Cash 3.5%, shares net 51% overweight",
+   "tone": "greed",
+   "note": "Large funds are almost fully invested: cash was at 3.6% in November, and below 4% the bank reads it as a warning. Hedge funds do the opposite. Their net holdings of shares are the lowest since February 2009.",
+   "src": "investingLive",
+   "url": "https://investinglive.com/stocks/bofa-fund-manager-survey-hedge-funds-have-capitulated-but-everyone-else-is-all-in/"
+  },
+  {
+   "name": "NAAIM, active US fund managers",
+   "d": "2026-12-02",
+   "val": "48.6% invested, after 54.5%",
+   "tone": "fear",
+   "note": "How much of their money do active managers hold in US shares? This was the lowest value since April 2025. I found no newer one.",
+   "src": "TheStreet Pro",
+   "url": "https://pro.thestreet.com/stock-market-today/2026-12-04"
+  },
+  {
+   "name": "Put/call ratio of Cboe",
+   "d": "2026-12-17",
+   "val": "0.93 on average over ten days",
+   "tone": "neutral",
+   "note": "Options on falling prices for each option on rising ones. On 11 December it was 0.89. The higher it is, the more protection traders buy.",
+   "src": "MacroMicro",
+   "url": "https://en.macromicro.me/charts/449/us-cboe-options-put-call-ratio"
+  },
+  {
+   "name": "Money in US equity funds",
+   "d": "2026-12-16",
+   "val": "$8.1 billion out, after $20.4 billion out",
+   "tone": "fear",
+   "note": "Week to 16 December, counted by LSEG Lipper. Technology funds took in $8.4 billion after three weeks of outflows: some buyers used the low prices.",
+   "src": "Reuters via KELO",
+   "url": "https://kelo.com/2026/12/18/bargain-hunting-in-beaten-down-technology-funds-eases-us-equity-fund-outflows-in-week-to-december-16/"
+  },
+  {
+   "name": "Extra yield of high-yield bonds",
+   "d": "2026-12-18",
+   "val": "3.65 points over government bonds",
+   "tone": "neutral",
+   "note": "What risky companies pay on top of the government’s rate. On 15 December it was 3.91, the most this year. In September it was about a full point lower than now.",
+   "src": "Federal Reserve Bank of St. Louis",
+   "url": "https://fred.stlouisfed.org/series/BAMLH0A0HYM2"
+  },
+  {
+   "name": "Crypto Fear & Greed Index",
+   "d": "2026-12-23",
+   "val": "10 of 100",
+   "tone": "fear",
+   "note": "Extreme fear, although bitcoin gained 6.7% on Tuesday. It has lost 46% this year.",
+   "src": "Alternative.me",
+   "url": "https://alternative.me/crypto/fear-and-greed-index/"
+  },
+  {
+   "name": "Borrowed money for shares",
+   "d": "2026-11-30",
+   "val": "$1.36 trillion, down 6.1% in a month",
+   "tone": "fear",
+   "note": "Margin debt in the US at the end of November. In dollars it was the largest monthly fall on record. Many bets with borrowed money are gone, by choice or by force.",
+   "src": "Advisor Perspectives",
+   "url": "https://www.advisorperspectives.com/dshort/updates/2026/12/17/margin-debt-finra-november-2026"
+  }
+ ]
+}

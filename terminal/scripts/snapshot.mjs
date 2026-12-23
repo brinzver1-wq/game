@@ -1,11 +1,13 @@
 // Save prices for the published page: node scripts/snapshot.mjs [SYMBOL ...]
-// Writes public/data/bars/*.csv, public/data/facts.json and public/data/manifest.json.
+// Writes public/data/bars/*.csv, public/data/facts.json, public/data/manifest.json and, for all symbols, public/data/mood.json.
 
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { SYMBOLS, BY_ID } from '../public/js/symbols.js';
 import { bars, toCsv, quotes, facts, fx, dayOf } from '../lib/feeds.mjs';
+import { mood } from '../lib/mood.mjs';
 import { parseBars } from '../public/js/data.js';
 import { weekLine } from '../public/js/stats.js';
+import { daysOf, score } from '../public/js/moodmath.js';
 
 const out = new URL('../public/data/', import.meta.url), read = f => readFile(new URL(f, out), 'utf8').then(JSON.parse).catch(() => ({}));
 const pick = process.argv.slice(2).map(s => s.toUpperCase()), list = pick.length ? pick.map(s => BY_ID.get(s)).filter(Boolean) : SYMBOLS;
@@ -40,10 +42,15 @@ await writeFile(new URL('facts.json', out), JSON.stringify(F));
 // With only some symbols renewed, the time on the page stays that of all the others.
 await writeFile(new URL('manifest.json', out), JSON.stringify({ at: pick.length && old.at || Date.now(), q: Q }));
 
+// Market sentiment, with the daily bars from above.
+const M = pick.length ? null : await attempt('sentiment', async () => mood(await read('mood.json'), { daily: s => rows[s]?.['1d'] }));
+if (M) await writeFile(new URL('mood.json', out), JSON.stringify(M));
+
 const pct = (a, b) => ((a / b - 1) * 100).toFixed(2) + '%';
 for (const { s } of list) {
   const q = Q[s], r = rows[s];
   if (!q) { failed.push(`${s} quote`); continue; }
   console.log(s.padEnd(6), String(q.p).padStart(10), pct(q.p, q.pc).padStart(8), (q.x ? `outside hours ${q.x} ${pct(q.x, q.p)}` : '').padEnd(32), ['1d', '1h', '5m'].map(b => `${b} ${r[b]?.length ?? '-'}`).join(', '), ' from', r['1d']?.[0][0]);
 }
+if (M) { const d = daysOf(M), v = score(M.raw).all; console.log(`\nSentiment on ${d.at(-1)}: ${v.at(-1).toFixed(1)}, the day before ${v.at(-2).toFixed(1)}`); }
 if (failed.length) { console.log('\nMissing:\n' + failed.join('\n')); process.exitCode = 1; }

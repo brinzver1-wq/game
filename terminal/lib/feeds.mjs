@@ -21,7 +21,7 @@ async function get(url, tries = 4, ms = 20000) {
 }
 let turn = 0;
 /** Yahoo runs two equivalent hosts. Use them in turn, and fall back to the other. */
-async function yahoo(path, ms) {
+export async function yahoo(path, ms) {
   const a = turn++ % 2;
   try { return await (await get(YAHOO[a] + path, 2, ms)).json(); } catch (e) {
     if (/HTTP 4(0|1|2[^9])/.test(e.message)) throw e;
