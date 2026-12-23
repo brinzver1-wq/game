@@ -36,6 +36,16 @@ To open the terminal from another device in your home network, start it with `HO
 
 `public` is also a complete page on its own. After `npm run snapshot` any web server can serve it, with the prices of that moment.
 
+## The online page
+
+The same terminal is online as a Claude artifact. A scheduled Claude session keeps it current, every hour of every day. `REFRESH.md` tells that session what to do, `scripts/hourly.mjs` does the work around the writing.
+
+- **Every hour**: prices, candles and headlines of all instruments, the sentiment score, and up to four texts, those where most has happened since they were written or that are oldest (`lib/due.mjs`). All of it goes into the page's database. Open pages take it over without loading again.
+- **Before every US trading day** the weekly list is looked through, on Sunday it is written anew. The text on sentiment is renewed before the US open and after the close.
+- **Once a day**, at night in New York, the page gets a new version with complete files. Readers who are not signed in to Claude see the prices and texts of that version.
+
+Every text has to pass the checks in `lib/checks.mjs` before it goes online: links, dates, levels on the right side of the price, chances that add up to 100, nothing too long for the page.
+
 ## On the chart
 
 - Drag to move, scroll or pinch to zoom, double-click to reset. Drag the price axis to stretch it.
@@ -74,6 +84,8 @@ To open the terminal from another device in your home network, start it with `HO
 | `public/js/panel.js`, `week.js` | briefing, projections, numbers, weekly list |
 | `public/js/mood.js`, `moodmath.js`, `lib/mood.mjs` | sentiment page, its score, its data |
 | `public/js/ai.js` | what Claude is asked, and the checks on its answers |
+| `scripts/hourly.mjs`, `REFRESH.md` | the hourly update of the online page |
+| `lib/wire.mjs`, `due.mjs`, `sheet.mjs`, `todo.mjs`, `patch.mjs`, `checks.mjs` | for that update: which headlines count, which texts are due, what the writer gets to read, how the written parts are put in and checked |
 | `public/js/read.js` | gets everything usable out of an answer, also one that broke off |
 | `public/data/bars/` | price history as CSV; not stored in the repository, `npm run snapshot` downloads it |
 | `public/data/mood.json` | the measures behind the sentiment score, day by day since 2005 |

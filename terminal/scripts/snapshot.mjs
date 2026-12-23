@@ -1,16 +1,17 @@
-// Save prices for the published page: node scripts/snapshot.mjs [SYMBOL ...]
+// Save prices for the published page: node scripts/snapshot.mjs [--quick] [SYMBOL ...]
+// --quick leaves out the company filings, which change four times a year.
 // Writes public/data/bars/*.csv, public/data/facts.json, public/data/manifest.json and, for all symbols, public/data/mood.json.
 
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { SYMBOLS, BY_ID } from '../public/js/symbols.js';
-import { bars, toCsv, quotes, facts, fx, dayOf } from '../lib/feeds.mjs';
+import { bars, toCsv, quotes, facts, fx, dayOf, settle } from '../lib/feeds.mjs';
 import { mood } from '../lib/mood.mjs';
 import { parseBars } from '../public/js/data.js';
 import { weekLine } from '../public/js/stats.js';
 import { daysOf, score } from '../public/js/moodmath.js';
 
 const out = new URL('../public/data/', import.meta.url), read = f => readFile(new URL(f, out), 'utf8').then(JSON.parse).catch(() => ({}));
-const pick = process.argv.slice(2).map(s => s.toUpperCase()), list = pick.length ? pick.map(s => BY_ID.get(s)).filter(Boolean) : SYMBOLS;
+const args = process.argv.slice(2), quick = args.includes('--quick'), pick = args.filter(a => !a.startsWith('--')).map(s => s.toUpperCase()), list = pick.length ? pick.map(s => BY_ID.get(s)).filter(Boolean) : SYMBOLS;
 await mkdir(new URL('bars/', out), { recursive: true });
 const F = await read('facts.json'), old = await read('manifest.json'), Q = old.q || {}, failed = [], rows = {}, rates = new Map();
 const rate = (cur, sym) => { const k = cur + (sym.cur === '€' ? 'EUR' : 'USD'); if (!rates.has(k)) rates.set(k, fx(cur, k.slice(3))); return rates.get(k); };
@@ -23,7 +24,7 @@ async function one(sym) {
     if (r.length < 2) throw new Error('empty');
     n[base] = r;
   });
-  if (sym.type === 'stock') { const f = await attempt(`${sym.s} filings`, () => facts(sym.s, rate)); if (f) F[sym.s] = f; }
+  if (sym.type === 'stock' && !quick) { const f = await attempt(`${sym.s} filings`, () => facts(sym.s, rate)); if (f) F[sym.s] = f; }
 }
 const queue = [...list];
 await Promise.all(Array.from({ length: 8 }, async () => { while (queue.length) await one(queue.shift()); }));
@@ -34,7 +35,7 @@ for (const { s } of list) for (const [base, r] of Object.entries(rows[s])) {
   const p = Q[s]?.p, b = r.at(-1), sym = BY_ID.get(s), day = typeof b[0] === 'string' ? b[0] : dayOf(sym, b[0]), now = p && dayOf(sym, Q[s].t);
   if (now === day) { b[4] = p; b[2] = Math.max(b[2], p); b[3] = Math.min(b[3], p); }                // never into the bar of another day
   else if (now > day) failed.push(`${s} ${base}: ends on ${day}, but the price is from ${now}`);
-  const csv = toCsv(r, BY_ID.get(s).dec);
+  const csv = toCsv(base === '1d' ? settle(sym, r, Q[s]) : r, sym.dec);
   await writeFile(new URL(`bars/${s}-${base}.csv`, out), csv);
   if (base === '1d' && p && BY_ID.get(s).type === 'stock') Q[s].line = weekLine(BY_ID.get(s), parseBars(csv), p);     // saves the page from loading every daily series
 }

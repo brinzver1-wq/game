@@ -1,2 +1,4 @@
 # Downloaded prices. `npm run snapshot` writes them again.
 public/data/bars/
+# The hourly update builds its documents here.
+.fresh/

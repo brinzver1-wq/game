@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SYMBOLS, BY_ID } from './public/js/symbols.js';
-import { bars, toCsv, quotes, news } from './lib/feeds.mjs';
+import { bars, toCsv, quotes, news, settle } from './lib/feeds.mjs';
 import { mood } from './lib/mood.mjs';
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), 'public');
@@ -25,8 +25,9 @@ function cached(key, ms, make) {
   p.catch(() => { if (cache.get(key)?.p === p) c ? cache.set(key, c) : cache.delete(key); });
   return p;
 }
+let prices = {};                                 // the last answer of the quotes
 const AGE = new Map([['5m', 6e4], ['1h', 3e5], ['1d', 9e5]]);
-const series = (s, i, tail) => cached(`${s}|${i}|${tail}`, tail ? 5000 : AGE.get(i), async () => toCsv(await bars(s, i, tail), BY_ID.get(s).dec));
+const series = (s, i, tail) => cached(`${s}|${i}|${tail}`, tail ? 5000 : AGE.get(i), async () => { const sym = BY_ID.get(s), r = await bars(s, i, tail); return toCsv(i === '1d' ? settle(sym, r, prices[s]) : r, sym.dec); });
 
 /** Market sentiment. The stored file holds the past, and after that the last answer does. */
 let past = null;
@@ -56,7 +57,7 @@ async function api(url, req, res) {
       if (!BY_ID.has(s) || !AGE.has(i)) return [400, 'text/plain', 'Unknown series'];
       return [200, TYPE['.csv'], await series(s, i, url.searchParams.has('tail'))];
     }
-    case '/api/quotes': return [200, TYPE['.json'], await cached('quotes', 5000, async () => JSON.stringify({ at: Date.now(), q: await quotes(SYMBOLS.map(x => x.s)) }))];
+    case '/api/quotes': return [200, TYPE['.json'], await cached('quotes', 5000, async () => JSON.stringify({ at: Date.now(), q: prices = await quotes(SYMBOLS.map(x => x.s)) }))];
     case '/api/mood': return [200, TYPE['.json'], await feeling()];
     case '/api/news': return BY_ID.has(s) ? [200, TYPE['.json'], await cached('news|' + s, 3e5, async () => JSON.stringify({ news: await news(s) }))] : [400, 'text/plain', 'Unknown symbol'];
     case '/api/claude': {

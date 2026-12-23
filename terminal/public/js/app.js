@@ -1,16 +1,16 @@
 // The shell: state, watchlist, toolbar, routing, live updates, AI jobs.
 
 import { SYMBOLS, GROUPS, BY_ID } from './symbols.js';
-import { TIMEFRAMES, TF_KEYS, LIVE, loadBase, loadBars, refreshBase, onBars, tzOffset, tradeDay } from './data.js';
+import { TIMEFRAMES, TF_KEYS, LIVE, loadBase, loadBars, refreshBase, takeRows, cleanQuotes, onBars, tzOffset, tradeDay } from './data.js';
 import { EMA_SET, cleanDraws, fmtPrice, fmtPct, fmtMove, fmtFull } from './chart.js';
 import { Pane, TF_LABEL } from './panes.js';
 import { Panel, TABS, stamp, company, busyLine } from './panel.js';
 import { renderWeek, tickWeek } from './week.js';
 import { renderMood, readMood, moodFacts, themeMood } from './mood.js';
-import { ZONES, zone } from './moodmath.js';
+import { ZONES, zone, extend } from './moodmath.js';
 import { dailyStats, trend, weekLine, HORIZON } from './stats.js';
 import { h, fill, icon, spark, $ } from './dom.js';
-import { local, keep, load, save, connect } from './store.js';
+import { local, keep, load, save, connect, follow } from './store.js';
 import * as AI from './ai.js';
 
 // ---------------------------------------------------------------- state
@@ -77,8 +77,9 @@ function sound(id, v) {
   try { const r = CHECK[kind](v); return kind === 'draw' ? r : ms(v.at) > 0 && ms(v.at) < Date.now() + 864e5 ? { ...r, at: ms(v.at) } : undefined; } catch { return undefined; }
 }
 const stored = id => { const v = load(id); return v ? sound(id, v) : undefined; };
+/** Of the text in the page, the one from the hourly update and the reader's own, the newest counts. */
 function applySaved(s) {
-  const n = notes.get(s) || {}, brief = newer(stored('brief.' + s), n.brief), proj = newer(stored('proj.' + s), n.proj);
+  const n = notes.get(s) || {}, pick = k => newer(stored(`${k}.${s}`), newer(sent.get(s)?.[k], n[k])), brief = pick('brief'), proj = pick('proj');
   if (brief || proj) notes.set(s, { ...n, brief, proj });
 }
 function noteChanged(s) {
@@ -163,15 +164,15 @@ function paintList() {
   for (const [s, r] of rows) {
     const q = quotes[s], sym = BY_ID.get(s);
     if (q) {
-      const c = q.p - q.pc, t = fmtPrice(q.p, sym.dec) + (sym.unit || '');
-      if (r.p.textContent !== t) { r.p.textContent = t; r.c.textContent = fmtMove(sym, q.p, q.pc); r.c.className = c >= 0 ? 'up' : 'down'; }
+      const c = q.p - q.pc, t = fmtPrice(q.p, sym.dec) + (sym.unit || ''), m = fmtMove(sym, q.p, q.pc);
+      if (r.p.textContent !== t || r.c.textContent !== m) { r.p.textContent = t; r.c.textContent = m; r.c.className = c >= 0 ? 'up' : 'down'; }        // on a new day the move changes, even at the same price
       const x = outside(s), key = x ? x.p : q.spark;
       if (r.sp !== key) { r.sp = key; fill(r.k, x ? [h('small', { class: 'mute', text: x.short }), h('span', { class: x.c >= 0 ? 'up' : 'down', text: fmtPct(x.c) })] : spark(q.spark, 46, 22, c >= 0)); r.k.classList.toggle('ext', !!x); }
     } else r.p.textContent = '–';
     const on = s === cur().s;
     r.el.classList.toggle('on', on); r.el.setAttribute('aria-current', on);
   }
-  el.fresh.textContent = !asOf ? '' : !LIVE ? `Prices as of ${stamp(asOf)}. They do not move while the page is open.` : cut ? `${cut === 'slow' ? 'Waiting for live prices.' : 'The price feed does not answer.'} Prices as of ${stamp(asOf)}.` : `Live. Updated ${new Date(asOf).toLocaleTimeString('en-GB')}.`;
+  el.fresh.textContent = !asOf ? '' : !LIVE ? `Prices as of ${stamp(asOf)}.${hourly() ? ' New ones come every hour.' : linked ? '' : ' They do not move while the page is open.'}` : cut ? `${cut === 'slow' ? 'Waiting for live prices.' : 'The price feed does not answer.'} Prices as of ${stamp(asOf)}.` : `Live. Updated ${new Date(asOf).toLocaleTimeString('en-GB')}.`;
 }
 
 function paintTop() {
@@ -382,7 +383,7 @@ function drawWeek() {
 function setWeek(w) {
   if (!w) return;
   w.at = ms(w.at);
-  if (!week || w.at > week.at) { week = w; if (S.view === 'week') drawWeek(); }
+  if (!week || w.at > week.at) { week = w; if (S.view === 'week' && !reading(el.week)) drawWeek(); }
 }
 
 // ---------------------------------------------------------------- sentiment
@@ -391,14 +392,17 @@ function drawMood() {
   renderMood(el.mood, { data: mood, text: moodText, ai: AI.canSearch(), job: jobs.get('mood'), message: messageOf('mood'), open: openSymbol, refresh: refreshMood });
 }
 /** The stored numbers at once, and in live mode fresh ones every few minutes. They are worked out from 500 companies, which takes some seconds. */
-let moodBusy = false;
+let moodBusy = false, moodTail = null;             // moodTail: the last weeks of the numbers, from the hourly update
+function takeMood(d) {
+  try { const m = readMood(moodTail?.at > d.at ? extend(d, moodTail) : d); if (!(m.v >= 0) || mood?.at > m.at) return; mood = m; } catch { return; }
+  paintMoodTab(); if (S.view === 'mood' && !reading(el.mood)) drawMood();
+}
 async function loadMood() {
   if (moodBusy || (moodAt && !LIVE) || Date.now() - moodAt < (S.view === 'mood' ? 3e5 : 9e5)) return;
   if (S.view !== 'mood' && !el.moodTab.offsetParent) return;            // on a phone nobody sees the number in the tab
   moodBusy = true;
-  const take = d => { try { const m = readMood(d); if (!(m.v >= 0) || mood?.at > m.at) return; mood = m; } catch { return; } paintMoodTab(); if (S.view === 'mood' && !reading(el.mood)) drawMood(); };
-  if (!mood) { const d = await getJson('data/mood.json'); if (d) take(d); else if (!LIVE) { mood = null; if (S.view === 'mood') drawMood(); } }
-  if (LIVE) { const d = await getJson('api/mood', 90000); if (d) take(d); else if (!mood) { mood = null; if (S.view === 'mood') drawMood(); } }
+  if (!mood) { const d = await getJson('data/mood.json'); if (d) takeMood(d); else if (!LIVE) { mood = null; if (S.view === 'mood') drawMood(); } }
+  if (LIVE) { const d = await getJson('api/mood', 90000); if (d) takeMood(d); else if (!mood) { mood = null; if (S.view === 'mood') drawMood(); } }
   moodAt = Date.now(); moodBusy = false;
 }
 function paintMoodTab() {
@@ -407,7 +411,38 @@ function paintMoodTab() {
 function setMoodText(t) {
   if (!t) return;
   t.at = ms(t.at);
-  if (!moodText || t.at > moodText.at) { moodText = t; if (S.view === 'mood') drawMood(); }
+  if (!moodText || t.at > moodText.at) { moodText = t; if (S.view === 'mood' && !reading(el.mood)) drawMood(); }
+}
+
+// ---------------------------------------------------------------- the hourly update of the online page
+
+let saved = 0, linked = false;                     // when the prices in the page were saved; whether updates can reach this reader
+const sent = new Map();                            // texts from the update, by symbol
+/** New prices really do arrive: the last ones are not older than two missed updates. */
+const hourly = () => linked && Date.now() - asOf < 2.5 * 36e5;
+/** One document of the update. Prices and bars continue what one version of the page has stored. If that version is newer than this one, they wait: the page loads it by itself in a moment. */
+function takeUpdate(kind, id, d) {
+  const at = ms(d?.at); if (!(at > 0 && at < Date.now() + 864e5)) return;
+  if (kind === 'texts') {
+    if (id === 'week') setWeek(sound(id, { ...d.v, at }));
+    else if (id === 'mood') setMoodText(sound(id, { ...d.v, at }));
+    else if (BY_ID.has(id)) {
+      sent.set(id, { brief: sound('brief', d.v?.brief || {}), proj: sound('proj', d.v?.proj || {}) });
+      if (notes.get(id) !== undefined) { applySaved(id); for (const p of panes) if (p.sym?.s === id) p.chart.setProjection(projection(id)); }
+    }
+  } else if (id === 'news') {
+    if (at >= newsAt) { newsAt = at; for (const [s, list] of Object.entries(d.n || {})) if (BY_ID.has(s)) wires.set(s, AI.cleanWire(list)); }
+  } else if (!(d.base <= saved) || at <= saved) return;
+  else if (id === 'quotes') { const q = cleanQuotes(d.q); if (at > asOf && Object.keys(q).length) takeQuotes({ at, q }); }
+  else if (id === 'score') { if (!(moodTail?.at >= at)) { moodTail = { ...d.m, at }; if (mood) takeMood(mood); } }
+  else takeRows(at, d.b);
+  clearTimeout(settle); settle = setTimeout(settled, 80);
+}
+let settle = 0, newsAt = 0;
+/** The documents of an update arrive together, so what stands beside the charts is drawn once, and not while the reader marks text in it. */
+function settled() {
+  if (S.view === 'week') tickWeek(el.week, { week, quotes, outside });
+  if (reading()) settle = setTimeout(settled, 5000); else drawPanel();
 }
 
 // ---------------------------------------------------------------- Claude
@@ -425,7 +460,7 @@ Realised volatility: ${(s.vol * 100).toFixed(0)}% a year. One-standard-deviation
 const nyStamp = () => new Date(asOf || Date.now()).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'America/New_York' }) + ' New York time';
 /** A good result is said for two minutes, a problem until the next try. */
 const messageOf = key => { const m = messages.get(key); return m && !(m.ok && Date.now() - m.at > 120000) ? m : null; };
-const UPDATED = key => 'Updated with today’s news.' + (LIVE ? '' : ` The ${key === 'mood' ? 'numbers' : 'prices'} on this page are still from ${stamp(asOf)}: they change only when the page itself gets a new version.`);
+const UPDATED = key => 'Updated with today’s news.' + (LIVE ? '' : ` The ${key === 'mood' ? 'numbers' : 'prices'} on this page are ${hourly() ? '' : 'still '}from ${stamp(asOf)}${hourly() ? '. New ones come every hour.' : ': they change only when the page itself gets a new version.'}`);
 
 /** One update by Claude. `work(signal, say)` resolves to a problem to report, or to nothing when all went well. */
 async function run(key, first, work, paint) {
@@ -577,7 +612,10 @@ function start(kept) {
   setLayout(S.layout, true);
   paintBar(); reveal('center');
   const levels = () => { for (const p of panes) if (p.sym) p.enrich(p.sym, p.tf, p.token); };
-  loadQuotes().then(() => { drawPanel(); levels(); if (S.view === 'week') drawWeek(); if (LIVE) pull(); });
+  loadQuotes().then(() => {
+    drawPanel(); levels(); if (S.view === 'week') drawWeek();
+    if (LIVE) pull(); else follow(saved = asOf, takeUpdate, () => { linked = true; paintList(); });
+  });
   setTimeout(loadMood, S.view === 'mood' ? 0 : 1500);                   // the chart goes first
   getJson('data/facts.json').then(f => { if (f) { facts = f; if (S.tab === 'stats') drawPanel(); } });
   drawPage();
@@ -585,6 +623,7 @@ function start(kept) {
   getJson('data/notes/mood.json').then(setMoodText);
   getJson('data/notes/week.json').then(w => { if (w) setWeek(w); else if (!week) week = null; if (S.view === 'week') drawWeek(); drawPanel(); levels(); });
   onBars((s, base) => { freshen(s, base); for (const p of panes) if (p.sym?.s === s) p.update(base); });
+  if (!LIVE) setInterval(paintList, 6e5);                                // what the foot of the list says about the next prices depends on the time
   if (LIVE) { setTimeout(() => { if (!asOf) oldQuotes('slow'); }, 4000); setInterval(poll, 10000); document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); }); }
 
   addEventListener('hashchange', () => { if (fromHash()) { remember(); const P = slot(); act().show(BY_ID.get(P.s), P.tf); paintActive(); drawPage(); } });

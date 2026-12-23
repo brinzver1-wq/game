@@ -40,6 +40,22 @@ export async function connect(onDoc) {
   } catch { /* the page works without it */ }
 }
 
+/**
+ * What the hourly update has written since the page was saved, now and whenever more arrives: `on(kind, id, data)` for each document,
+ * `ready()` once the storage has answered. Only for readers who are signed in. Headlines have no copy in the page, so they may be a day older.
+ */
+export async function follow(since, on, ready) {
+  try {
+    const db = await window.claude?.use?.('db'); if (!db) return;
+    for (const [kind, from] of [['live', since - 26 * 36e5], ['texts', since]]) {
+      db.collection(kind).where('at', '>', from).onSnapshot(snap => {
+        for (const c of snap.docChanges()) if (c.type !== 'removed') on(kind, c.doc.id, c.doc.data());
+        if (kind === 'live' && !snap.metadata.fromCache) ready();
+      }, () => { /* the page keeps what it has */ });
+    }
+  } catch { /* the page works without it */ }
+}
+
 async function push(k) {
   if (!col || busy.has(k)) return;
   busy.add(k);

@@ -25,6 +25,18 @@ export function rank(a, look = LOOK, least = LEAST) {
 /** Trading days of the file as dates. They are stored as steps from the first one. */
 export function daysOf(d) { let t = Date.parse(d.first) / 864e5; return d.step.map(s => new Date((t += s) * 864e5).toISOString().slice(0, 10)); }
 
+/** A complete file with the last weeks taken from a newer one, which begins at a day that both have. Without such a day it stays as it is. */
+export function extend(d, tail) {
+  const i = daysOf(d).indexOf(tail.first); if (i < 0) return d;
+  const join = (a, b) => [...a.slice(0, i), ...b];
+  return { ...tail, first: d.first, step: [...d.step.slice(0, i + 1), ...tail.step.slice(1)], spx: join(d.spx, tail.spx), raw: Object.fromEntries(MEASURES.map(k => [k, join(d.raw[k], tail.raw[k])])) };
+}
+/** The last `n` days of a file, in the same form. */
+export function tailOf(d, n) {
+  const i = Math.max(0, d.step.length - n);
+  return { ...d, first: daysOf(d)[i], step: [0, ...d.step.slice(i + 1)], spx: d.spx.slice(i), raw: Object.fromEntries(MEASURES.map(k => [k, d.raw[k].slice(i)])) };
+}
+
 /** The score of every day: the plain average of all measures that have a place, once at least six do. */
 export function score(raw) {
   const parts = Object.fromEntries(MEASURES.map(k => [k, rank(raw[k])])), n = raw[MEASURES[0]].length, all = new Float64Array(n).fill(NaN);

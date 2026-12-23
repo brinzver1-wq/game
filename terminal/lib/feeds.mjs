@@ -3,6 +3,7 @@
 import { BY_ID } from '../public/js/symbols.js';
 import { tzOffset, tradeDay } from '../public/js/data.js';
 import { ljseBars, ljseQuote, ljseNews } from './ljse.mjs';
+import { pick } from './wire.mjs';
 
 const HEAD = { 'user-agent': 'Mozilla/5.0 (compatible; trading-terminal)', accept: 'application/json,text/csv,*/*' };
 const YAHOO = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
@@ -28,8 +29,8 @@ export async function yahoo(path, ms) {
     return (await get(YAHOO[1 - a] + path, 4, ms)).json();
   }
 }
-/** The result, or nothing if it takes too long. What arrives later is there for the next request. */
-const soon = (p, ms) => Promise.race([p, wait(ms)]);
+/** The result, or nothing if it takes too long. What arrives later is there for the next request. A clock that nobody needs any more is stopped, or a script would have to wait for it. */
+const soon = (p, ms) => { let clock; return Promise.race([p, new Promise(go => { clock = setTimeout(go, ms); })]).finally(() => clearTimeout(clock)); };
 
 /** The local date of a moment. */
 const dateIn = (tz, t) => new Date((t + tzOffset(tz, t)) * 1000).toISOString().slice(0, 10);
@@ -240,6 +241,13 @@ function tidy(r, sym, base) {
   return out;
 }
 
+/** For about a day the source's daily bar of the last session ends on the last trade. The quote knows the official close at once, so header and chart agree. */
+export function settle(sym, rows, q) {
+  const r = q?.pc > 0 && rows[rows.findLastIndex(r => r[0] < dayOf(sym, q.t))];
+  if (r && Math.abs(r[4] / q.pc - 1) < 0.005) { r[4] = q.pc; r[2] = Math.max(r[2], q.pc); r[3] = Math.min(r[3], q.pc); }
+  return rows;
+}
+
 export function toCsv(rows, dec = 2) {
   const num = x => String(+x.toFixed(x < 10 ? Math.max(4, dec + 1) : Math.max(2, dec)));
   return 't,o,h,l,c,v\n' + rows.map(r => `${r[0]},${num(r[1])},${num(r[2])},${num(r[3])},${num(r[4])},${Math.round(r[5])}`).join('\n') + '\n';
@@ -296,16 +304,19 @@ function path(s, today) {
 const open = m => { const now = Date.now() / 1000, r = m.currentTradingPeriod?.regular; return !!r && now >= r.start && now < r.end; };
 export function thin(a, n) { if (a.length <= n) return a; const out = []; for (let i = 0; i < n; i++) out.push(a[Math.round(i * (a.length - 1) / (n - 1))]); return out; }
 
-export async function news(id) {
+/** Everything new that the source finds under a symbol, whether it is about it or not. */
+export async function heap(id) {
   const sym = BY_ID.get(id); if (!sym) throw new Error('Unknown symbol');
   if (sym.isin) return ljseNews(sym, get);
   const words = [sym.ask || (sym.type === 'stock' && !sym.isin ? sym.y : sym.short || sym.name), sym.ask && sym.y, sym.short || sym.name];
   for (const q of new Set(words.filter(Boolean))) {
-    const j = await yahoo(`/v1/finance/search?q=${encodeURIComponent(q)}&newsCount=10&quotesCount=0&enableFuzzyQuery=false`), list = (j.news || []).filter(n => /^https:/.test(n.link));
-    if (list.length) return list.map(n => ({ h: n.title, src: n.publisher, url: n.link, t: n.providerPublishTime })).sort((a, b) => b.t - a.t).slice(0, 8);
+    const j = await yahoo(`/v1/finance/search?q=${encodeURIComponent(q)}&newsCount=30&quotesCount=0&enableFuzzyQuery=false`), list = (j.news || []).filter(n => /^https:/.test(n.link));
+    if (list.length) return list.map(n => ({ h: n.title, src: n.publisher, url: n.link, t: n.providerPublishTime }));
   }
   return [];
 }
+/** The newest headlines about a symbol. */
+export const news = async id => pick(BY_ID.get(id), await heap(id));
 
 // ---------------------------------------------------------------- company facts, from filings
 

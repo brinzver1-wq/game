@@ -170,8 +170,15 @@ export function futureTimes(sym, b, tf, count) {
 
 const raw = new Map();      // "NVDA|5m" -> Promise<bars>
 const built = new Map();    // "NVDA|15m" -> bars
+const later = new Map();    // "NVDA|5m" -> { at, bars }: rows from the hourly update, which replace the end of the stored series
 const listeners = new Set();
 export const onBars = fn => (listeners.add(fn), () => listeners.delete(fn));
+/** Keep a series with newer bars and tell the charts. */
+function put(s, base, bars) {
+  raw.set(s + '|' + base, Promise.resolve(bars));
+  for (const tf of TF_KEYS) if (TIMEFRAMES[tf].base === base) built.delete(s + '|' + tf);
+  for (const fn of listeners) fn(s, base);
+}
 
 /** Bars from the live server, or null if it has none or stays silent. The first year of trades from Ljubljana takes a while. */
 const fromServer = (sym, base, tail) => fetch(`api/bars?s=${encodeURIComponent(sym.s)}&i=${base}${tail ? '&tail=1' : ''}`, { signal: AbortSignal.timeout(tail ? 15000 : sym.isin ? 90000 : 30000) })
@@ -188,7 +195,7 @@ async function fetchBase(sym, base) {
 export function loadBase(sym, base) {
   const k = sym.s + '|' + base;
   if (!raw.has(k)) {
-    const p = fetchBase(sym, base);
+    const p = fetchBase(sym, base).then(b => mergeBars(b, later.get(k)?.bars));
     raw.set(k, p);
     p.catch(() => raw.delete(k));
   }
@@ -221,8 +228,32 @@ async function freshBars(sym, base, k) {
     if (all?.n && all.t[all.n - 1] >= cur.t[cur.n - 1]) { cur = all; holes.delete(k); } else if (due) holes.set(k, Date.now());
   }
   const next = mergeBars(cur, tail);
-  raw.set(k, Promise.resolve(next));
-  for (const tf of TF_KEYS) if (TIMEFRAMES[tf].base === base) built.delete(sym.s + '|' + tf);
-  for (const fn of listeners) fn(sym.s, base);
+  put(sym.s, base, next);
   return next;
+}
+
+// ---------------------------------------------------------------- the hourly update of the online page
+
+const number = v => typeof v === 'number' && isFinite(v);
+/** Bars in order and without holes in a row, as a chart needs them. */
+const usable = b => b.n > 0 && b.t.every((t, i) => (!i || t > b.t[i - 1]) && b.h[i] >= b.l[i] && isFinite(b.o[i] + b.h[i] + b.l[i]));
+/** The newest rows of many series, { "NVDA|5m": lines of t,o,h,l,c,v }, saved at `at`. Series that are on screen change at once, the others when they are loaded. */
+export function takeRows(at, rows) {
+  for (const [k, text] of Object.entries(rows || {})) {
+    const [s, base] = k.split('|');
+    if (typeof text !== 'string' || !['5m', '1h', '1d'].includes(base) || later.get(k)?.at >= at) continue;
+    const bars = parseBars('\n' + text); if (!usable(bars)) continue;
+    later.set(k, { at, bars });
+    raw.get(k)?.then(cur => put(s, base, mergeBars(cur, bars))).catch(() => { /* not loaded: the next try takes the rows along */ });
+  }
+}
+/** Prices in the form of the stored ones. An entry without real numbers does not count. */
+export function cleanQuotes(q) {
+  const out = {};
+  for (const [s, x] of Object.entries(q || {})) if (x && x.p && x.pc && [x.p, x.pc, x.t].every(number)) {
+    out[s] = { p: x.p, pc: x.pc, t: x.t, spark: Array.isArray(x.spark) ? x.spark.filter(number) : [] };
+    if (number(x.x) && x.x > 0) out[s].x = x.x;
+    if (typeof x.line === 'string') out[s].line = x.line;
+  }
+  return out;
 }

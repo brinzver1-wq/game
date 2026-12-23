@@ -310,14 +310,18 @@ const str = (x, max = 900) => { const s = typeof x === 'string' ? x.trim() : '';
 const day = x => (/^\d{4}-\d{2}-\d{2}/.test(x) ? x.slice(0, 10) : '');
 const url = x => (typeof x === 'string' && /^https:\/\/[^\s]+$/.test(x) ? x : '');
 const list = (x, f, max) => (Array.isArray(x) ? x.map(f).filter(Boolean).slice(0, max) : []);
+const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const sources = (x, max) => list(x, s => (url(s?.url) ? { t: str(s.t, 100) || 'Source', url: url(s.url) } : null), max);
+/** Headlines with their link and time. */
+export const cleanWire = x => list(x, n => (str(n?.h) && url(n.url) && n.t > 0 ? { h: str(n.h, 240), src: str(n.src, 60), url: url(n.url), t: +n.t } : null), 10);
+
 export function cleanBrief(r) {
   const news = list(r?.news, n => (str(n?.h) && url(n.url) && day(n.d) ? { d: day(n.d), h: str(n.h, 300), why: str(n.why, 500), imp: Math.sign(+n.imp || 0), src: str(n.src, 60), url: url(n.url) } : null), 12);
   if (!str(r?.bottom) || news.length < 2) throw bad();
-  news.sort((a, b) => (a.d < b.d ? 1 : -1));
+  news.sort((a, b) => order(b.d, a.d));                                      // items of the same day stay as they were put
   return {
-    bottom: str(r.bottom), points: list(r.points, p => str(p, 400), 6), news,
-    next: list(r.next, n => (day(n?.d) && str(n.e) ? { d: day(n.d), e: str(n.e, 160), note: str(n.note, 400) } : null), 6).sort((a, b) => (a.d < b.d ? -1 : 1)),
+    bottom: str(r.bottom), points: list(r.points, p => str(p, 400), 7), news,
+    next: list(r.next, n => (day(n?.d) && str(n.e) ? { d: day(n.d), e: str(n.e, 160), note: str(n.note, 400) } : null), 7).sort((a, b) => order(a.d, b.d)),
   };
 }
 
@@ -333,7 +337,7 @@ export function cleanProj(r, px) {
   return {
     px, m1: one(r?.m1), m6: one(r?.m6), y1: one(r?.y1),
     up: list(r.up, x => str(x, 300), 5), down: list(r.down, x => str(x, 300), 5), flip: str(r.flip, 500),
-    src: sources(r.src, 8),
+    src: sources(r.src, 16), ...(str(r.how) && { how: str(r.how) }),
   };
 }
 
@@ -363,7 +367,7 @@ export function cleanWeek(r, known, full = true) {
   if (picks.length < 12) throw bad();
   return {
     intro: str(r.intro, 900), picks,
-    cal: list(r.cal, c => (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(c?.t) && str(c.name) ? { t: c.t.slice(0, 16), name: str(c.name, 120), exp: str(c.exp, 80), prev: str(c.prev, 80), why: str(c.why, 400) } : null), 14).sort((a, b) => (a.t < b.t ? -1 : a.t > b.t ? 1 : 0)),
-    themes: list(r.themes, t => (str(t?.h) && str(t.b) ? { h: str(t.h, 90), b: str(t.b, 700), src: sources(t.src, 3) } : null), 5),
+    cal: list(r.cal, c => (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(c?.t) && str(c.name) ? { t: c.t.slice(0, 16), name: str(c.name, 120), exp: str(c.exp, 80), prev: str(c.prev, 80), why: str(c.why, 400) } : null), 18).sort((a, b) => order(a.t, b.t)),
+    themes: list(r.themes, t => (str(t?.h) && str(t.b) ? { h: str(t.h, 90), b: str(t.b, 900), src: sources(t.src, 4) } : null), 7),
   };
 }

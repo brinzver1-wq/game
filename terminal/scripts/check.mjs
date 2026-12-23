@@ -1,18 +1,18 @@
 // Checks every briefing, projection, weekly pick and the sentiment page against the saved prices: node scripts/check.mjs
-// Prints problems and exits with 1 if there are any.
+// Prints problems and exits with 1 if there are any. With --data a text that time has overtaken is not a problem.
 
 import { readFile, readdir } from 'node:fs/promises';
 import { SYMBOLS, BY_ID } from '../public/js/symbols.js';
 import { parseBars, tradeDay } from '../public/js/data.js';
-import { dailyStats, HORIZON } from '../public/js/stats.js';
+import { dailyStats } from '../public/js/stats.js';
 import { MEASURES, daysOf, score, back, priceMood } from '../public/js/moodmath.js';
+import { checkNote, checkWeek, checkMood } from '../lib/checks.mjs';
 
-const dir = new URL('../public/data/', import.meta.url), bad = [], note = [];
+const dir = new URL('../public/data/', import.meta.url), bad = [], old = [], note = [];
+const take = (who, r) => { for (const [to, list] of [[bad, r.bad], [old, r.old], [note, r.note]]) to.push(...list.map(t => `${who}: ${t}`)); };
 const read = async p => readFile(new URL(p, dir), 'utf8').catch(() => null);
 const man = JSON.parse(await read('manifest.json') || '{"q":{}}');
 const today = new Date(man.at || Date.now()).toISOString().slice(0, 10);
-const https = u => /^https:\/\/[a-z0-9.-]+\.[a-z]{2,}\/?\S*$/i.test(u || '');
-const isDay = d => /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d));
 
 for (const sym of SYMBOLS) {
   const say = t => bad.push(`${sym.s}: ${t}`), csv = await read(`bars/${sym.s}-1d.csv`), raw = await read(`notes/${sym.s}.json`);
@@ -37,37 +37,10 @@ for (const sym of SYMBOLS) {
     for (const [d, v] of sums) if (whole.get(d) > 0 && v > whole.get(d) * 1.1) say(`too much volume in the five-minute bars of ${d}`);
   }
   if (!raw) { say('no notes'); continue; }
-  const N = JSON.parse(raw), B = N.brief, P = N.proj;
-  if (!B?.bottom || B.points?.length < 3) say('briefing is thin');
-  if (!(B?.news?.length >= 4)) say(`only ${B?.news?.length || 0} news items`);
-  for (const n of B?.news || []) { if (!https(n.url)) say(`bad link: ${n.h}`); if (!isDay(n.d) || n.d > today) say(`bad date ${n.d}: ${n.h}`); if (![1, 0, -1].includes(n.imp) || !n.why || !n.src) say(`incomplete: ${n.h}`); }
-  for (const n of B?.next || []) if (!isDay(n.d) || n.d < today) say(`"coming up" is in the past: ${n.d} ${n.e}`);
-  if (!P) { say('no projections'); continue; }
-  if (Math.abs(P.px / px - 1) > 0.03) say(`projection price ${P.px} against ${px} now`);
-  let prev = 0;
-  for (const [k, H] of Object.entries(HORIZON)) {
-    const x = P[k]; if (!x) { say(`no ${k}`); continue; }
-    if (!(x.bear < x.base && x.base < x.bull)) say(`${k}: cases out of order`);
-    if (x.p?.reduce((a, c) => a + c, 0) !== 100) say(`${k}: chances add to ${x.p?.reduce((a, c) => a + c, 0)}`);
-    if (!(x.why?.length > 120)) say(`${k}: explanation too short`);
-    const w = x.bull - x.bear; if (w <= prev) say(`${k}: range is not wider than the one before`); prev = w;
-    const [lo, hi] = st.range(H.days), r = v => Math.log(v / px) / (st.vol * Math.sqrt(H.days / 252));
-    if (r(x.bear) < -1.6 || r(x.bear) > -0.4 || r(x.bull) > 1.9 || r(x.bull) < 0.4) note.push(`${sym.s} ${k}: bear ${r(x.bear).toFixed(2)}σ, bull ${r(x.bull).toFixed(2)}σ (1σ is ${lo.toFixed(Math.min(sym.dec, 3))} to ${hi.toFixed(Math.min(sym.dec, 3))})`);
-  }
+  take(sym.s, checkNote(sym, JSON.parse(raw), px, st, today));
 }
 const W = JSON.parse(await read('notes/week.json') || 'null');
-if (!W) bad.push('week: missing');
-else {
-  if (W.picks.length !== 20) bad.push(`week: ${W.picks.length} picks`);
-  if (new Set(W.picks.map(p => p.s)).size !== W.picks.length) bad.push('week: a symbol appears twice');
-  for (const p of W.picks) {
-    const px = man.q[p.s]?.p;
-    if (!BY_ID.has(p.s)) bad.push(`week: unknown ${p.s}`);
-    if (!(p.below < px && px < p.above)) bad.push(`week ${p.s}: price ${px} is not between ${p.below} and ${p.above}`);
-    if (!p.why || !p.expect || !p.when || !p.src?.length) bad.push(`week ${p.s}: incomplete`);
-    for (const x of p.src || []) if (!https(x.url)) bad.push(`week ${p.s}: bad link`);
-  }
-}
+if (W) take('week', checkWeek(W, man.q)); else bad.push('week: missing');
 // Sentiment: the numbers are complete, belong to the day of the prices and agree with them, and the text is up to date.
 const M = JSON.parse(await read('mood.json') || 'null'), T = JSON.parse(await read('notes/mood.json') || 'null'), gone = t => bad.push('sentiment: ' + t);
 if (!M) gone('no numbers');
@@ -87,14 +60,9 @@ else {
     for (const [k, j] of [['v', i], ['w', back(ds, i, { d: 7 })], ['m', back(ds, i, { m: 1 })]]) if (!(Math.abs(v[j] - m[k]) < 0.4)) gone(`${m.s}: mood ${m[k]}, from its prices ${v[j]?.toFixed(1)}`);
   }
 }
-if (!T) gone('no text');
-else {
-  if (T.at.slice(0, 10) !== today) gone(`text from ${T.at.slice(0, 10)}`);
-  if (T.drives.length < 3 || T.drives.some(d => ![1, 0, -1].includes(d.dir) || !d.src.length || d.src.some(x => !https(x.url)))) gone('a reason without direction or source');
-  if (!T.up.length || !T.down.length || T.polls.length < 6) gone('text is thin');
-  for (const p of T.polls) if (!isDay(p.d) || p.d > today || Date.parse(today) - Date.parse(p.d) > 45 * 864e5 || !https(p.url) || !p.src || !p.val || !p.note || !['fear', 'neutral', 'greed'].includes(p.tone)) gone(`survey incomplete or old: ${p.name} ${p.d}`);
-}
+if (T) take('sentiment', checkMood(T, today)); else gone('no text');
 for (const f of await readdir(new URL('notes/', dir)).catch(() => [])) { const t = await read('notes/' + f); if (/placeholder|lorem|TODO/i.test(t) || /\b(NaN|undefined|Infinity|null)\b/.test(t)) bad.push(`${f}: unfinished text`); }
 if (note.length) console.log('Outside the usual range (needs a reason in the text):\n  ' + note.join('\n  '));
-console.log(bad.length ? 'Problems:\n  ' + bad.join('\n  ') : `All ${SYMBOLS.length} instruments, the weekly list and the sentiment page check out.`);
-process.exitCode = bad.length ? 1 : 0;
+if (old.length) console.log('Overtaken by time:\n  ' + old.join('\n  '));
+console.log(bad.length ? 'Problems:\n  ' + bad.join('\n  ') : `All ${SYMBOLS.length} instruments, the weekly list and the sentiment page check out${old.length ? ', apart from the points above' : ''}.`);
+process.exitCode = bad.length || (old.length && !process.argv.includes('--data')) ? 1 : 0;
