@@ -27,7 +27,7 @@ export const met = () => heard;
 /** The local version asks through Claude Code on the same computer. Same call, same answer. */
 async function viaServer(prompt, { signal } = {}) {
   const r = await fetch('api/claude', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt }), signal });
-  const { text, error = 'No answer' } = await r.json().catch(() => ({}));
+  const { text, error = 'No answer' } = await r.json().catch(e => { if (signal?.aborted) throw e; return {}; });
   if (!text) throw Object.assign(new Error(error), /log ?in|api key|authenticat/i.test(error) ? { code: 'signed_out' } : /limit/i.test(error) ? { code: 'rate_limited', reason: 'usage_limit' } : { code: 'upstream_error' });
   return { text, sources: [...new Set(text.match(/https:\/\/[^\s)\]"]+/g))].map(url => ({ url, title: url })) };
 }
@@ -59,6 +59,7 @@ const call = (prompt, { say, onText, ...opt }) => inTurn(opt.signal, async () =>
     const a = await sample(prompt, { cache: false, ...opt, onText: x => { heard = true; onText?.(x.text); } });
     heard = true; return a;
   } catch (e) {
+    if (opt.signal?.aborted) throw fail('cancelled');
     if (e?.code !== 'upstream_error' || !/access isn.t confirmed/i.test(e.message)) throw e;
     askAgain = Date.now() + 31000; throw fail('closed');
   }

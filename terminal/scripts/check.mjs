@@ -3,7 +3,7 @@
 
 import { readFile, readdir } from 'node:fs/promises';
 import { SYMBOLS, BY_ID } from '../public/js/symbols.js';
-import { parseBars } from '../public/js/data.js';
+import { parseBars, tradeDay } from '../public/js/data.js';
 import { dailyStats, HORIZON } from '../public/js/stats.js';
 
 const dir = new URL('../public/data/', import.meta.url), bad = [], note = [];
@@ -18,6 +18,16 @@ for (const sym of SYMBOLS) {
   if (!csv) { say('no daily prices'); continue; }
   const b = parseBars(csv), px = man.q[sym.s]?.p ?? b.c[b.n - 1], st = dailyStats(b, px);
   for (let i = 0; i < b.n; i++) if (b.h[i] < Math.max(b.o[i], b.c[i]) - 1e-6 || b.l[i] > Math.min(b.o[i], b.c[i]) + 1e-6 || (i && b.t[i] <= b.t[i - 1])) { say(`broken bar at row ${i}`); break; }
+  // The newest candle belongs to the day of the price, the one before ends where the day change begins, no day is
+  // missing between them, and a candle covers what was traded inside it.
+  const q = man.q[sym.s], iso = d => new Date(d * 864e5).toISOString().slice(0, 10), mins = parseBars(await read(`bars/${sym.s}-5m.csv`) || 't,o,h,l,c,v'), D = new Map();
+  if (!q) say('no price');
+  else if (iso(b.t[b.n - 1] / 86400) !== iso(tradeDay(sym, q.t))) say(`daily candles end on ${iso(b.t[b.n - 1] / 86400)}, the price is from ${iso(tradeDay(sym, q.t))}`);
+  else if (Math.abs(b.c[b.n - 2] / q.pc - 1) > 0.003) say(`the day before closes at ${b.c[b.n - 2]}, but the day change counts from ${q.pc}`);
+  for (let i = 0; i < mins.n; i++) { const d = tradeDay(sym, mins.t[i]), x = D.get(d) || [-Infinity, Infinity, 0]; D.set(d, [Math.max(x[0], mins.h[i]), Math.min(x[1], mins.l[i]), x[2] + 1]); }
+  const row = new Map(Array.from(b.t, (t, i) => [t / 86400, i])), usual = [...D.values()].map(x => x[2]).sort((x, y) => x - y)[D.size >> 1], small = [];
+  for (const [d, [h, l, n]] of D) { const i = row.get(d); if (i === undefined) { if (n > usual * 0.7) say(`no daily candle for ${iso(d)}`); } else if (h > b.h[i] * 1.003 || l < b.l[i] * 0.997) small.push(iso(d)); }
+  if (small.length > 4) say(`daily candles smaller than their five-minute bars on ${small.length} days, last ${small.at(-1)}`);
   // Intraday bars can't hold much more volume than the whole day. If they do, the volume profile is bent.
   const five = await read(`bars/${sym.s}-5m.csv`), sums = new Map(), key = t => new Date(t * 1000).toISOString().slice(0, 10);
   if (five && (sym.type === 'stock' || sym.isin)) {

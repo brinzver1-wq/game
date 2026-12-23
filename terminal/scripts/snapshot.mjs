@@ -3,7 +3,7 @@
 
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { SYMBOLS, BY_ID } from '../public/js/symbols.js';
-import { bars, toCsv, quotes, facts, fx } from '../lib/feeds.mjs';
+import { bars, toCsv, quotes, facts, fx, dayOf } from '../lib/feeds.mjs';
 import { parseBars } from '../public/js/data.js';
 import { weekLine } from '../public/js/stats.js';
 
@@ -29,8 +29,9 @@ Object.assign(Q, await quotes(list.map(s => s.s), true));
 // The market moved while this ran: end every series on the same last price. A quote older than the newest bar gives way to it.
 for (const { s } of list) { const b = rows[s]['5m']?.at(-1), q = Q[s]; if (b && q && b[0] > q.t) { q.p = b[4]; q.t = b[0]; } }
 for (const { s } of list) for (const [base, r] of Object.entries(rows[s])) {
-  const p = Q[s]?.p, b = r.at(-1), start = typeof b[0] === 'string' ? Date.parse(b[0]) / 1000 : b[0];
-  if (p && Q[s].t >= start) { b[4] = p; b[2] = Math.max(b[2], p); b[3] = Math.min(b[3], p); }
+  const p = Q[s]?.p, b = r.at(-1), sym = BY_ID.get(s), day = typeof b[0] === 'string' ? b[0] : dayOf(sym, b[0]), now = p && dayOf(sym, Q[s].t);
+  if (now === day) { b[4] = p; b[2] = Math.max(b[2], p); b[3] = Math.min(b[3], p); }                // never into the bar of another day
+  else if (now > day) failed.push(`${s} ${base}: ends on ${day}, but the price is from ${now}`);
   const csv = toCsv(r, BY_ID.get(s).dec);
   await writeFile(new URL(`bars/${s}-${base}.csv`, out), csv);
   if (base === '1d' && p && BY_ID.get(s).type === 'stock') Q[s].line = weekLine(BY_ID.get(s), parseBars(csv), p);     // saves the page from loading every daily series

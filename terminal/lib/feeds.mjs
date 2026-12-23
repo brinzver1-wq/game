@@ -34,7 +34,7 @@ const soon = (p, ms) => Promise.race([p, wait(ms)]);
 /** The local date of a moment. */
 const dateIn = (tz, t) => new Date((t + tzOffset(tz, t)) * 1000).toISOString().slice(0, 10);
 /** The trading day a moment belongs to. Sunday evening's futures belong to Monday. */
-const dayOf = (sym, t) => new Date(tradeDay(sym, t) * 864e5).toISOString().slice(0, 10);
+export const dayOf = (sym, t) => new Date(tradeDay(sym, t) * 864e5).toISOString().slice(0, 10);
 
 // ---------------------------------------------------------------- bars
 
@@ -59,6 +59,7 @@ export async function bars(id, base, tail = false) {
   if (sym.byTime && (base !== '1d' || sym.dry)) for (const b of rows) b[5] = 0;
   const gauge = sym.type === 'index' && sym.dry;
   if (base === '1d') {
+    rows = await filled(rows, r, sym, () => ask('interval=5m&range=5d'));
     const fix = gauge ? steady : { future: mend, currency: closed }[sym.type];
     const out = fix ? fix(rows, fromHours(sym, await bars(id, '1h', tail && 'month').catch(() => []))) : rows;
     return sym.type === 'future' ? settled(out, rows, sym) : out;
@@ -143,6 +144,24 @@ function hours(d) {
   });
 }
 
+/** From midnight in New York until the morning, the source leaves the day that has just ended open: a share has no close
+ *  yet, an index or the dollar no prices at all. The quote knows the close of a share, five-minute bars know the rest. */
+export async function filled(rows, r, sym, fine) {
+  const Q = r.indicators.quote[0], M = r.meta, have = new Set(rows.map(x => x[0])), known = i => real(sym, Q.open[i]) && real(sym, Q.high[i]) && real(sym, Q.low[i]);
+  const lost = (r.timestamp || []).map((t, i) => [dayOf(sym, t), i]).slice(-5).filter(([d]) => !have.has(d) && (sym.type === 'crypto' || new Date(d).getUTCDay() % 6));
+  if (!lost.length) return rows;
+  const end = d => (dayOf(sym, M.regularMarketTime) === d && real(sym, M.regularMarketPrice) ? M.regularMarketPrice : null);
+  let S = new Map();
+  if (!lost.every(([d, i]) => known(i) && end(d))) S = fromHours(sym, tidy((await fine().catch(() => null))?.chart?.result?.[0] || { indicators: { quote: [{}] }, meta: {} }, sym, '5m'));
+  const usual = [...S].filter(([d]) => have.has(d)).map(([, x]) => x[6]).sort((a, b) => a - b), full = usual[usual.length >> 1] * 0.7 || 1;
+  const add = lost.map(([d, i]) => {
+    const x = S.get(d), own = known(i), c = end(d) ?? x?.[4]; if (!c || !(own || x?.[6] >= full)) return null;
+    const [o, h, l] = own ? [Q.open[i], Q.high[i], Q.low[i]] : x.slice(1, 4);
+    return [d, o, Math.max(h, o, c), Math.min(l, o, c), c, Q.volume?.[i] || x?.[5] || 0];
+  }).filter(Boolean);
+  return add.length ? [...rows, ...add].sort((a, b) => (a[0] < b[0] ? -1 : 1)) : rows;
+}
+
 /** Trading days put together from hourly bars. The last field counts the hours. */
 function fromHours(sym, hourly) {
   const S = new Map();
@@ -153,13 +172,19 @@ function fromHours(sym, hourly) {
   return S;
 }
 /** In the week a futures contract expires, Yahoo's daily bars stay with it (the last one stops at the 9:30
- *  settlement) while the hourly bars are already on the next contract. Take those days from the hourly bars. */
-function mend(days, S) {
+ *  settlement) while the hourly bars are already on the next contract. Take those days from the hourly bars.
+ *  For silver and copper, and for gold until 2020, the daily bars even follow the nearest month all year, although hardly
+ *  anyone trades it: 36 contracts a day instead of 30,000. Where there are hours, they give such a day. Before that only
+ *  its settlement can be trusted, so the day begins where the one before ended, as it does in a market that never sleeps. */
+export function mend(days, S) {
+  const quiet = r => r[5] < 1000, thin = days.filter(quiet).length > days.length * 0.3;
   return days.map((r, i) => {
-    const x = S.get(r[0]); if (!x || x[6] < 18) return r;
-    const off = [1, 2, 3].map(j => x[j] / r[j] - 1);
+    const x = S.get(r[0]), before = days[i - 1]?.[4];
+    if (!x || x[6] < 18) return thin && quiet(r) && before && !x ? [r[0], before, Math.max(r[2], before), Math.min(r[3], before), r[4], r[5]] : r;
+    const off = [1, 2, 3].map(j => x[j] / r[j] - 1), copy = r[5] === days[i - 1]?.[5];      // the volume is sometimes a copy of the day before
     if (off.every(v => v > 0.0025) || off.every(v => v < -0.0025)) return x.slice(0, 6);
-    return r[5] === days[i - 1]?.[5] ? [...r.slice(0, 5), x[5]] : r;      // the volume is sometimes a copy of the day before
+    if ((!copy && r[5] < x[5] * 0.1) || r[2] - r[3] < (x[2] - x[3]) * 0.4) return x.slice(0, 6);
+    return copy ? [...r.slice(0, 5), x[5]] : r;
   });
 }
 
@@ -176,7 +201,9 @@ async function settled(days, raw, sym) {
 /** Yahoo's daily currency bars repeat the open as the close, and a few days of 2008 hold prices of another month.
  *  Take the last years from the hourly bars. Before that a day ends where the next one opens. */
 function closed(days, S) {
-  const far = (a, b) => Math.abs(a[1] / b[1] - 1) > 0.03;
+  const far = (a, b) => Math.abs(a[1] / b[1] - 1) > 0.03, have = new Set(days.map(r => r[0]));
+  const more = [...S.values()].filter(x => x[6] > 18 && x[0] > days[0][0] && !have.has(x[0])).map(x => x.slice(0, 6));      // Good Friday and Easter Monday are missing
+  if (more.length) days = [...days, ...more].sort((a, b) => (a[0] < b[0] ? -1 : 1));
   const ok = days.filter((r, i) => !(i && days[i + 1] && far(r, days[i - 1]) && far(r, days[i + 1]) && !far(days[i - 1], days[i + 1])));
   return ok.map((r, i) => {
     const x = S.get(r[0]), c = ok[i + 1]?.[1];
