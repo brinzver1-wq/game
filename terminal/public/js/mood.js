@@ -72,7 +72,7 @@ const at = (D, o) => { const i = back(D.days, D.n, o); return { i, d: D.days[i],
 /** The numbers of this page as text, for Claude. */
 export function moodFacts(D) {
   const G = g => `${group(g.name)} ${whole(g.a50[0])}% (${whole(g.a50[2])}%)`, w = back(D.days, D.n, { d: 7 }), z = zone(D.v), B = D.breadth;
-  return `Score ${whole(D.v)} of 100, ${low(word(D.v))}. ${when(D)} ${D.days[D.n].slice(0, 4)}. The day before ${whole(D.S.all[D.n - 1])}, a week ago ${whole(at(D, { d: 7 }).v)}, a month ago ${whole(at(D, { m: 1 }).v)}, a year ago ${whole(at(D, { y: 1 }).v)}.
+  return `Score ${whole(D.v)} of 100, ${low(word(D.v))}. ${when(D).replace(/\d+ [A-Z][a-z]+/, d => `${d} ${D.days[D.n].slice(0, 4)}`)}. The day before ${whole(D.S.all[D.n - 1])}, a week ago ${whole(at(D, { d: 7 }).v)}, a month ago ${whole(at(D, { m: 1 }).v)}, a year ago ${whole(at(D, { y: 1 }).v)}.
 Zones: 0 to 24 extreme fear, 25 to 44 fear, 45 to 54 neutral, 55 to 74 greed, 75 to 100 extreme greed.
 The score is the average of these places among the last two years, 0 the most fearful day and 100 the greediest (a week ago in brackets):
 ${MEASURES.map(k => `- ${NAMES[k]}: ${whole(D.S.parts[k][D.n])} (${whole(D.S.parts[k][w])}). ${SAY[k](D.raw[k][D.n], D.now)}`).join('\n')}

@@ -1,5 +1,6 @@
 // Which texts the hourly update should write again. A text gets points for its age, for how far the price has moved since, for news
-// that names it, for events that have happened and for levels the price has passed. With one point it is due.
+// that names it, for events that have happened and for levels the price has passed. With one point it is due. Age alone makes a text
+// due after about a day for the main symbols, a day and a half for the weekly list and two and a half days for the others.
 
 import { tzOffset } from '../public/js/data.js';
 import { crossed } from './checks.mjs';
@@ -37,6 +38,7 @@ export function common(notes) {
 /** When an event has happened: at the time it names, else for results after the US close, for the rest around noon in New York. */
 export function happened(x) { const m = /(\d{1,2}):(\d\d)/.exec(x.e); return nyAt(x.d, m ? +m[1] + m[2] / 60 : own(x.e) ? 16.4 : 11); }
 
+const PACE = { core: 22, pick: 30, rest: 60 };                                                 // hours that count as one point
 const WIDE = new Set(['NQ', 'ES', 'YM', 'RTY', 'GC', 'US10Y', 'DXY', 'EURUSD', 'VIX']);      // these live from the data of the whole economy
 /**
  * N: the notes. x: { now, px, then: the price when the briefing was written, vol: a year’s volatility, heads: headlines, macro: from common(), pick: on the weekly list }.
@@ -45,7 +47,7 @@ const WIDE = new Set(['NQ', 'ES', 'YM', 'RTY', 'GC', 'US10Y', 'DXY', 'EURUSD', '
 export function need(sym, N, x) {
   const B = N?.brief, P = N?.proj; if (!B || !P) return { score: 9, why: ['no text yet'], proj: 'none yet' };
   const at = Date.parse(B.at) || +B.at, pAt = Date.parse(P.at) || +P.at, why = [], day = x.vol / Math.sqrt(252), hours = age(at, x.now, sym.type === 'crypto');
-  let score = hours / 26;
+  let score = hours / (sym.group === 'Core' ? PACE.core : x.pick ? PACE.pick : PACE.rest);
   const drift = x.then > 0 && x.px > 0 ? Math.log(x.px / x.then) / day : 0;
   if (Math.abs(drift) > 0.4) { score += Math.min(1.5, (Math.abs(drift) - 0.4) * 0.5); if (Math.abs(drift) > 0.7) why.push(`price ${drift > 0 ? '+' : '−'}${Math.abs((x.px / x.then - 1) * 100).toFixed(1)}% since the text, ${Math.abs(drift).toFixed(1)} times a normal day`); }
   const fresh = (x.heads || []).filter(n => n.t * 1000 > at && about(sym, n)), big = fresh.filter(matters);
@@ -54,7 +56,6 @@ export function need(sym, N, x) {
   if (mine.length) { score += 1.2; why.push(`happened: ${mine.map(n => n.e).join('; ')}`); }
   if (all.length) { score += WIDE.has(sym.s) ? 0.9 : 0.2; if (WIDE.has(sym.s)) why.push(`happened: ${all.map(n => n.e).join('; ')}`); }
   const gone = crossed(B.points, x.px); score += Math.min(3, gone.length) * 0.15; if (gone.length) why.push(gone.join(', '));
-  score *= sym.group === 'Core' ? 1.2 : x.pick ? 1.1 : 1;
   if (hours > 20) why.push(`${Math.round((x.now - at) / 36e5)} hours old`);
   const month = x.vol * Math.sqrt(21 / 252), move = Math.log(x.px / P.px), old = (x.now - pAt) / 864e5;
   const proj = mine.some(n => own(n.e) && happened(n) > pAt) ? 'results are out' : x.px <= P.m1.bear || x.px >= P.m1.bull ? 'the price has left the one-month range' : Math.abs(move) > month * 0.5 ? `the price has moved ${((x.px / P.px - 1) * 100).toFixed(1)}%` : old > 10 ? `${Math.round(old)} days old` : '';
@@ -63,8 +64,10 @@ export function need(sym, N, x) {
 
 // ---------------------------------------------------------------- the whole page
 
-/** Is a new version of the page with complete files due? In the quiet hours of New York once a day, at any hour if that failed for long. */
-export const fullDue = (base, now) => { const h = (now - base) / 36e5, n = ny(now).hour; return h > 30 || (h > 20 && (n >= 22 || n < 2)); };
+/** When the US exchanges closed for the last time. */
+export function lastClose(now) { for (let t = now; ; t -= 864e5) { const d = ny(t).day, c = nyAt(d, 16); if (trades(d) && c <= now) return c; } }
+/** Is a new version of the page with complete files due? Once after every US trading day, in the quiet hours of New York, or at any hour if that failed. */
+export const fullDue = (base, now) => { const c = lastClose(now), h = ny(now).hour; return base < c && (h >= 22 || h < 2 || now - c > 12 * 36e5); };
 /** The weekly list: new on Sunday, looked through before every US trading day. Returns 'new', 'check' or ''. */
 export function weekDue(at, now) {
   const n = ny(now);

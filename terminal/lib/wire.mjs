@@ -33,9 +33,13 @@ const BIG = /\b(earnings|results|quarter(ly)?|guidance|forecasts?|outlook|profit
 /** Speaks of something that has happened. */
 export const matters = n => BIG.test(n.h) && !pulp(n);
 
-const same = h => h.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 70);
+/** One story often comes several times: corrected, brought up to date, or as a report on the market that is written again every hour. */
+const same = n => {
+  const h = n.h.replace(/^((correction|update|exclusive|breaking|\w+ digest):\s*)+/i, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(), round = /^(us equity indexes|us equit|equities|sector update|stock market today|wall st)/.exec(h);
+  return round ? `${round[0]} ${n.src} ${Math.floor(n.t / 43200)}` : h.slice(0, 70);
+};
 /** The headlines of the last ten days about a symbol out of a heap, newest first, each story once. Announcements in Ljubljana are rare, so they stay longer. */
 export function pick(sym, heap, max = 8) {
   const seen = new Set(), since = Date.now() / 1000 - 864e3;
-  return heap.filter(n => about(sym, n) && (sym.isin || (n.t > since && !pulp(n)))).sort((a, b) => b.t - a.t).filter(n => !seen.has(same(n.h)) && seen.add(same(n.h))).slice(0, max);
+  return heap.filter(n => about(sym, n) && (sym.isin || (n.t > since && !pulp(n)))).sort((a, b) => b.t - a.t).filter(n => !seen.has(same(n)) && seen.add(same(n))).slice(0, max);
 }

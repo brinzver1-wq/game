@@ -9,15 +9,26 @@ import { happened, ny, nyAt } from './due.mjs';
 import { about, matters } from './wire.mjs';
 
 const time = x => (typeof x === 'number' ? x : Date.parse(x) || 0), dollars = (sym, v) => fmtPrice(v, sym.dec) + (sym.unit || '');
-/** Headlines newer than a text. Those that can be worth an item come with their address. */
-const wire = (list, since, max) => {
-  const fresh = (list || []).filter(n => n.t * 1000 > since).slice(0, max);
-  return fresh.map(n => `- ${nyClock(n.t * 1000).replace(' New York time', '')}, ${n.src}: ${n.h}${matters(n) ? ' ' + n.url : ''}`);
+/** Headlines newer than a text. Those that can be worth an item come with their address. seen: those that stand further up already. */
+const wire = (list, since, max, seen = new Set()) => {
+  const all = (list || []).filter(n => n.t * 1000 > since), fresh = all.filter(n => !seen.has(n.h)).slice(0, max), above = all.filter(n => seen.has(n.h)).length;
+  for (const n of fresh) seen.add(n.h);
+  return [...fresh.map(n => `- ${nyClock(n.t * 1000).replace(' New York time', '')}, ${n.src}: ${n.h}${matters(n) ? ' ' + n.url : ''}`), above && `- and ${above} of those further up`].filter(Boolean);
 };
+
+const MAIN = ['ES', 'NQ', 'RTY', 'NVDA', 'VIX', 'US10Y', 'DXY', 'GC', 'CL', 'BTC'];
+/** One line each for the markets that explain the others, so that nobody has to look them up. */
+export function markets(Q, daily, skip) {
+  return ['## The main markets', ...MAIN.filter(s => !skip.has(s) && Q[s] && daily.get(s)).map(s => {
+    const sym = BY_ID.get(s), b = daily.get(s), st = dailyStats(b, Q[s].p), f = v => dollars(sym, v), m = (a, z) => fmtMove(sym, a, z, 1); let i = b.n - 1, lo = Infinity, hi = -Infinity; const month = new Date(b.t[i] * 1000).getUTCMonth();
+    for (; i >= 0 && new Date(b.t[i] * 1000).getUTCMonth() === month; i--) { lo = Math.min(lo, b.l[i]); hi = Math.max(hi, b.h[i]); }
+    return `- ${sym.name}: ${f(Q[s].p)}, ${m(Q[s].p, Q[s].pc)} on the day, ${m(st.last, st.last / (1 + st.ret['1 week'] / 100))} in a week. Averages: ${[20, 100, 200].map(k => `${k}-day ${f(st.ema[k])}`).join(', ')}. This month ${f(lo)} to ${f(hi)}.`;
+  })].join('\n');
+}
 
 /** x: { N, q, daily, five, facts, heads, at, need } */
 export function noteTodo(sym, x) {
-  const { N, need } = x, B = N.brief, P = N.proj, f = v => dollars(sym, v), at = time(B.at), heads = wire(x.heads, at, 8);
+  const { N, need } = x, B = N.brief, P = N.proj, f = v => dollars(sym, v), at = time(B.at), heads = wire(x.heads, at, 6, x.seen);
   const cases = k => `${k}: ${f(P[k].bear)} / ${f(P[k].base)} / ${f(P[k].bull)}, chances ${P[k].p.join('/')}`;
   return [
     `## ${sym.s}, ${sym.name}`,
@@ -27,7 +38,7 @@ export function noteTodo(sym, x) {
     '', '### Numbers', sheet(sym, x.q, x.daily, x.five, x.facts, x.at),
     '', `### Text so far, from ${nyClock(at)}`, `bottom: ${B.bottom}`, 'points:', ...B.points.map(p => `- ${p}`),
     'next:', ...B.next.map(n => `- ${n.d}: ${n.e}. ${n.note || ''}${happened(n) <= x.at ? ' [has happened]' : ''}`),
-    'news (number, day, effect, headline, why, source):', ...B.news.map((n, i) => `${i + 1}. ${n.d} (${n.imp > 0 ? '+1' : n.imp}) ${n.h} | ${n.why} | ${n.src}`),
+    'news (number, day, effect, headline):', ...B.news.map((n, i) => `${i + 1}. ${n.d} (${n.imp > 0 ? '+1' : n.imp}) ${n.h}`),
     '', `### Projections from ${nyClock(time(P.at))}, at a price of ${f(P.px)}${need?.proj ? `. WRITE NEW ONES: ${need.proj}` : '. Leave them, unless the news changes the outlook'}`,
     ...['m1', 'm6', 'y1'].map(k => cases(k) + (need?.proj ? `. ${P[k].why}` : '')),
     ...(need?.proj ? [`up: ${P.up.join('; ')}`, `down: ${P.down.join('; ')}`, `sources: ${P.src.map(s => `${s.t} ${s.url}`).join(' ; ')}`] : []), `flip: ${P.flip}`,
@@ -57,14 +68,16 @@ export function weekTodo(kind, x) {
   return out.join('\n');
 }
 
+/** How many days pass between two readings of a survey. */
+const every = name => (/CNN|crypto/i.test(name) ? 1 : /Bank of America|borrowed/i.test(name) ? 30 : 7);
 export function moodTodo(x) {
-  const { T, M, W, heads, now, why } = x, m = readMood(M), at = time(T.at), seen = new Set();
+  const { T, M, W, heads, now, why } = x, due = p => (now - nyAt(p.d, 12)) / 864e5 >= every(p.name), m = readMood(M), at = time(T.at), seen = new Set();
   const news = ['ES', 'NQ', 'VIX', 'US10Y', 'DXY', 'BTC'].flatMap(s => heads[s] || []).filter(n => n.t * 1000 > at && !seen.has(n.h) && seen.add(n.h)).sort((a, b) => b.t - a.t);
   return [
     `## The text on sentiment${why ? ` (${why})` : ''}`, `Now: ${nyClock(now)}.`, '', '### Numbers that stand on the page', moodFacts(m),
     '', `### Text so far, from ${nyClock(at)}`, `head: ${T.head}`, `lead: ${T.lead}`, 'drives:', ...T.drives.map(d => `- (${d.dir}) ${d.h}: ${d.b} (${d.src.map(s => `${s.t} ${s.url}`).join(' ; ')})`), 'up:', ...T.up.map(t => `- ${t}`), 'down:', ...T.down.map(t => `- ${t}`),
-    'polls (day, name, tone, reading, note, source):', ...T.polls.map(p => `- ${p.d} ${p.name} (${p.tone}): ${p.val} | ${p.note} | ${p.src} ${p.url}`),
-    '', '### Events', ...W.cal.filter(c => c.t.slice(0, 10) >= ny(now).day).slice(0, 6).map(c => `- ${c.t} ${c.name}${nyAt(c.t.slice(0, 10), +c.t.slice(11, 13) + +c.t.slice(14, 16) / 60) < now ? ' [has happened]' : ''}`), '', '### Headlines since that text', ...wire(news, at, 14),
+    'polls (day, name, tone, reading), with note and source where a new reading may be out:', ...T.polls.map(p => `- ${p.d} ${p.name} (${p.tone}): ${p.val}${due(p) ? ` | ${p.note} | ${p.src} ${p.url}` : ''}`),
+    '', '### Events', ...W.cal.filter(c => c.t.slice(0, 10) >= ny(now).day).slice(0, 6).map(c => `- ${c.t} ${c.name}${nyAt(c.t.slice(0, 10), +c.t.slice(11, 13) + +c.t.slice(14, 16) / 60) < now ? ' [has happened]' : ''}`), '', '### Headlines since that text', ...wire(news, at, 10, x.seen),
   ].join('\n');
 }
 export const statsOf = (daily, px) => dailyStats(daily, px);

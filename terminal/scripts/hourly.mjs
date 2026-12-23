@@ -15,8 +15,8 @@ import { dailyStats } from '../public/js/stats.js';
 import { ZONES, zone, tailOf, score as moodScore } from '../public/js/moodmath.js';
 import { heap } from '../lib/feeds.mjs';
 import { pick, about, matters } from '../lib/wire.mjs';
-import { need, common, fullDue, weekDue, moodDue, trades, ny } from '../lib/due.mjs';
-import { noteTodo, weekTodo, moodTodo } from '../lib/todo.mjs';
+import { need, common, fullDue, lastClose, weekDue, moodDue, trades, ny } from '../lib/due.mjs';
+import { noteTodo, weekTodo, moodTodo, markets } from '../lib/todo.mjs';
 import { patchNote, patchWeek, patchMood } from '../lib/patch.mjs';
 import { nyClock } from '../lib/sheet.mjs';
 
@@ -160,15 +160,21 @@ async function choose(state) {
   for (const x of list) if (room > 0 && x.score >= 1) { state.todo.push({ s: x.s, why: x.why, proj: x.proj, score: +x.score.toFixed(2) }); room--; }
   state.due = list.filter(x => x.score >= 1).length; const on = new Set(state.todo.map(x => x.s));
   state.next = list.filter(x => !on.has(x.s)).slice(0, 6).map(x => ({ s: x.s, score: +x.score.toFixed(2), why: x.why }));
-  // Fresh headlines of the last hours that may matter, whatever symbol they are about.
-  const seen = new Set(); state.wire = Object.entries(w.heads).flatMap(([s, l]) => l.filter(n => n.t * 1000 > w.now - 2.5 * 36e5 && BY_ID.has(s) && about(BY_ID.get(s), n) && matters(n)).map(n => ({ s, ...n }))).sort((a, b) => b.t - a.t).filter(n => !seen.has(n.h) && seen.add(n.h)).slice(0, 14).map(n => `${n.s}: ${n.h} (${n.src}, ${nyClock(n.t * 1000).slice(-19, -14)})`);
-  await put(FRESH + 'todo.md', state.todo.length ? (await Promise.all(state.todo.map(x => block(x.s, x)))).join('\n\n\n') + '\n' : 'Nothing to write.\n');
+  // How to write, the main markets, then everything about each text. A headline stands there once.
+  const guide = (await read(HOME + 'WRITING.md')).split(/\n(?=## )/), names = new Set(state.todo.map(x => x.s)), part = t => guide.find(g => g.startsWith('## ' + t)).trim(), parts = [part('For every text')], heard = new Set();
+  if ([...names].some(s => BY_ID.has(s))) parts.push(part('A symbol'));
+  if (names.has('mood')) parts.push(part('The text on sentiment'));
+  if (names.has('week')) parts.push(part('The weekly list'));
+  parts.push(markets(w.Q, w.daily, names)); for (const x of state.todo) parts.push(await block(x.s, x, heard));
+  await put(FRESH + 'todo.md', state.todo.length ? parts.join('\n\n\n') + '\n' : 'Nothing to write.\n');
+  // Fresh headlines of the last hours that may matter, whatever symbol they are about. Those that stand with a text already are left out.
+  const seen = new Set(heard); state.wire = Object.entries(w.heads).flatMap(([s, l]) => l.filter(n => n.t * 1000 > w.now - 2.5 * 36e5 && BY_ID.has(s) && about(BY_ID.get(s), n) && matters(n)).map(n => ({ s, ...n }))).sort((a, b) => b.t - a.t).filter(n => !seen.has(n.h) && seen.add(n.h)).slice(0, 10).map(n => `${n.s}: ${n.h} (${n.src}, ${nyClock(n.t * 1000).slice(-19, -14)})`);
 }
-async function block(s, x = {}) {
+async function block(s, x = {}, seen = new Set()) {
   const w = await world();
   if (s === 'week') return weekTodo(x.kind || 'check', { W: w.W, Q: w.Q, heads: w.heads, notes: w.notes, trades, macro: w.macro, now: w.now, stats: s => statsFor(w, s) });
-  if (s === 'mood') return moodTodo({ T: w.T, M: w.M, W: w.W, heads: w.heads, now: w.now, why: x.why?.[0] });
-  const sym = BY_ID.get(s); return noteTodo(sym, { N: w.notes.get(s), q: w.Q[s], daily: w.daily.get(s), five: w.five.get(s), facts: w.facts[s], heads: w.heads[s], at: w.at, need: x.why ? x : needOf(w, sym) });
+  if (s === 'mood') return moodTodo({ T: w.T, M: w.M, W: w.W, heads: w.heads, now: w.now, why: x.why?.[0], seen });
+  const sym = BY_ID.get(s); return noteTodo(sym, { N: w.notes.get(s), q: w.Q[s], daily: w.daily.get(s), five: w.five.get(s), facts: w.facts[s], heads: w.heads[s], at: w.at, seen, need: x.why ? x : needOf(w, sym) });
 }
 async function report(st) {
   const w = await world(), q = s => { const x = w.Q[s]; return `${s} ${pct(x.p, x.pc)}`; };
@@ -176,10 +182,13 @@ async function report(st) {
   if (st.missing.length) say(`Missing this time: ${st.missing.slice(0, 8).join('; ')}${st.missing.length > 8 ? ` and ${st.missing.length - 8} more` : ''}. The page keeps what it had there.`);
   await calls(await Promise.all(st.docs.map(async p => [p, await json(`${FRESH}${p.replace('/', '-')}.json`)])), st.versions, 'SAVE THE PRICES');
   if (st.full) return say(`\nTHIS RUN BRINGS A NEW VERSION OF THE PAGE${st.split?.length ? ` (split: ${st.split.join(', ')})` : ''}. After saving the prices run "full 1" and "full 2" as REFRESH.md says. No texts this time.`);
-  if (st.todo.length) say(`\nTEXTS TO WRITE (${st.due} are due, these come first). Everything about them stands in ${FRESH}todo.md\n${st.todo.map(x => `- ${x.s}: ${x.why.join(' | ') || 'its age'}${x.proj ? ` | new projections: ${x.proj}` : ''}`).join('\n')}`);
-  else say('\nNO TEXT IS DUE. After saving the prices the run is finished.');
+  if (!st.todo.length) say('\nNO TEXT IS DUE. After saving the prices the run is finished.');
   if (st.wire.length) say(`\nFresh headlines of all symbols:\n${st.wire.map(t => '- ' + t).join('\n')}`);
-  if (st.todo.length) say(`\nNext in line: ${st.next.map(x => `${x.s} ${x.score}`).join(', ')}. If a headline above matters more than one of the texts to write, take that symbol instead: node scripts/hourly.mjs show SYMBOL`);
+  if (!st.todo.length) return;
+  say(`\nNext in line: ${st.next.map(x => `${x.s} ${x.score}`).join(', ')}. If a headline above matters more than one of the texts to write, take that symbol instead: node scripts/hourly.mjs show SYMBOL`);
+  // A long answer would be cut off, so a long list of work is read as a file.
+  const todo = await read(FRESH + 'todo.md'), long = todo.length > 24.6e3;
+  say(`\nTEXTS TO WRITE: ${st.todo.map(x => `${x.s} (${x.why.join(', ') || 'its age'}${x.proj ? `; new projections: ${x.proj}` : ''})`).join(' | ')}. ${st.due} are due, these come first.${long ? ` Read ${FRESH}todo.md from beginning to end: it says how, and everything about them.` : '\n\n' + todo}`);
 }
 
 // ---------------------------------------------------------------- texts
@@ -207,7 +216,7 @@ async function texts() {
 
 async function full(part) {
   const st = await json(FRESH + 'state.json'); if (!st) stop('Run "start" first.');
-  const c = await run('check.mjs', ['--data'], 12e4), list = c.out.split('\n'), i = list.indexOf('Problems:'), bad = i < 0 ? (c.code ? list.slice(-3) : []) : list.slice(i + 1).filter(Boolean), late = Date.now() - st.base > 40 * 36e5;
+  const c = await run('check.mjs', ['--data'], 12e4), list = c.out.split('\n'), i = list.indexOf('Problems:'), bad = i < 0 ? (c.code ? list.slice(-3) : []) : list.slice(i + 1).filter(Boolean), late = Date.now() - lastClose(Date.now()) > 8 * 36e5;
   const lost = []; for (const s of SYMBOLS) for (const b of BASES) if (!await stat(`${DATA}bars/${s.s}-${b}.csv`).catch(() => null)) lost.push(`${s.s} ${b}`);
   if ((bad.length || lost.length) && !(late && bad.length + lost.length < 12)) stop(`No new version this time, the next run tries again. The prices of this hour still count.\n${[...lost.map(l => `  no file: ${l}`), ...bad].slice(0, 12).join('\n')}`);
   // Short names keep the call short: the files are copied to a folder next to the repository.
