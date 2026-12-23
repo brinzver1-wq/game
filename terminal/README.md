@@ -62,6 +62,7 @@ To open the terminal from another device in your home network, start it with `HO
 | `public/js/chart.js` | the chart engine |
 | `public/js/panel.js`, `week.js` | briefing, projections, numbers, weekly list |
 | `public/js/ai.js` | what Claude is asked, and the checks on its answers |
+| `public/js/read.js` | gets everything usable out of an answer, also one that broke off |
 | `public/data/bars/` | price history as CSV; not stored in the repository, `npm run snapshot` downloads it |
 | `public/data/notes/` | briefings, projections and the weekly list as JSON |
 

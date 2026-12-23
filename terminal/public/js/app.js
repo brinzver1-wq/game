@@ -4,7 +4,7 @@ import { SYMBOLS, GROUPS, BY_ID } from './symbols.js';
 import { TIMEFRAMES, TF_KEYS, LIVE, loadBase, loadBars, refreshBase, onBars, tzOffset, tradeDay } from './data.js';
 import { EMA_SET, cleanDraws, fmtPrice, fmtPct, fmtMove, fmtFull } from './chart.js';
 import { Pane, TF_LABEL } from './panes.js';
-import { Panel, TABS, stamp, company } from './panel.js';
+import { Panel, TABS, stamp, company, busyLine } from './panel.js';
 import { renderWeek, tickWeek } from './week.js';
 import { dailyStats, trend, weekLine, HORIZON } from './stats.js';
 import { h, fill, icon, spark, $ } from './dom.js';
@@ -333,7 +333,7 @@ function makePanel() {
     tab: k => { S.tab = k; if (narrow.matches && (k === 'brief' || k === 'proj')) S.mob = k; remember(); paintBar(); drawPanel(); },
     ai: () => AI.canSearch(), asks: () => AI.canAsk(),
     job: kind => jobs.get(jobKey(kind)),
-    message: kind => messages.get(jobKey(kind)),
+    message: kind => messageOf(jobKey(kind)),
     refresh: refreshNote, ask: askClaude,
     projOn: () => S.opts.proj, toggleProj,
     openWeek: () => setView('week'),
@@ -368,8 +368,8 @@ async function drawPanel() {
 
 function drawWeek() {
   renderWeek(el.week, {
-    week, quotes, outside, ai: AI.canSearch(), busy: jobs.has('week'), message: messages.get('week'),
-    open: openSymbol, refresh: refreshWeek, stop: () => jobs.get('week')?.stop(),
+    week, quotes, outside, ai: AI.canSearch(), job: jobs.get('week'), message: messageOf('week'),
+    open: openSymbol, refresh: refreshWeek,
   });
 }
 function setWeek(w) {
@@ -383,49 +383,70 @@ function setWeek(w) {
 async function factText(sym) {
   const b = await loadBase(sym, '1d'), s = dailyStats(b, px(sym.s)), f = x => fmtPrice(x, sym.dec), r = k => { const [a, z] = s.range(HORIZON[k].days); return `${f(a)} to ${f(z)}`; };
   const x = outside(sym.s), co = company(sym, facts[sym.s], s.last);
-  return `Last price: ${money2(sym, s.last)} (${stamp(asOf || Date.now())})${x ? `. ${x.name}: ${f(x.p)} (${fmtPct(x.c)})` : ''}
+  return `Last price: ${money2(sym, s.last)} (${nyStamp()})${x ? `. ${x.name}: ${f(x.p)} (${fmtPct(x.c)})` : ''}
 Performance: ${Object.entries(s.ret).filter(([, v]) => v === v).map(([k, v]) => `${k} ${fmtMove(sym, s.last, s.last / (1 + v / 100), 1)}`).join(', ')}
 52-week range: ${f(s.lo)} to ${f(s.hi)}
 Daily averages: ${[9, 20, 100, 200].map(k => `EMA${k} ${f(s.ema[k])}`).join(', ')}. ${trend(s)}
 Realised volatility: ${(s.vol * 100).toFixed(0)}% a year. One-standard-deviation range: ${r('m1')} in one month, ${r('m6')} in six months, ${r('y1')} in a year.${co.length ? `\nFrom the filings: ${co.map(c => `${c[0]} ${c[1]}${c[2] ? ` (${c[2]})` : ''}`).join(', ')}.` : ''}`;
 }
-async function run(key, work, paint) {
+/** When the prices were saved, in New York time, for Claude. */
+const nyStamp = () => new Date(asOf || Date.now()).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'America/New_York' }) + ' New York time';
+/** A good result is said for two minutes, a problem until the next try. */
+const messageOf = key => { const m = messages.get(key); return m && !(m.ok && Date.now() - m.at > 120000) ? m : null; };
+const UPDATED = () => 'Updated with today’s news.' + (LIVE ? '' : ` The prices on this page are still from ${stamp(asOf)}: they change only when the page itself gets a new version.`);
+
+/** One update by Claude. `work(signal, say)` resolves to a problem to report, or to nothing when all went well. */
+async function run(key, first, work, paint) {
   if (jobs.has(key)) return;
-  const ctl = new AbortController();
-  jobs.set(key, { stop: () => ctl.abort() }); messages.delete(key); paint();
-  try { await work(ctl.signal); } catch (e) { const t = AI.explain(e); if (t) messages.set(key, t); }
+  const ctl = new AbortController(), J = { key, t0: Date.now(), note: first, stop: () => ctl.abort() };
+  jobs.set(key, J); messages.delete(key); paint();
+  let m, ok = false;
+  try { m = await work(ctl.signal, t => { J.note = t; showJobs(); }); ok = !m; } catch (e) { m = AI.explain(e); }
+  if (ok || m) messages.set(key, { text: m || UPDATED(), ok, at: Date.now() });
   jobs.delete(key); paint();
 }
+/** What Claude is doing and for how long, written into the lines on screen. Nothing else is drawn again, so nobody is disturbed. */
+function showJobs() {
+  for (const p of document.querySelectorAll('.busy')) { const J = jobs.get(p.dataset.job); if (J) busyLine(J, p); }
+}
+setInterval(() => { for (const J of jobs.values()) J.ask = !AI.met() && Date.now() - J.t0 > 6000; if (jobs.size) showJobs(); }, 1000);
+
 function refreshNote(kind) {
   const sym = cur();
-  return run(`${sym.s}|${kind}`, async signal => {
+  return run(`${sym.s}|${kind}`, 'Claude is searching the web. This takes a minute or two, and you can keep using the chart.', async (signal, say) => {
     const f = await factText(sym), last = px(sym.s) || (await loadBase(sym, '1d')).c.at(-1);
-    const r = kind === 'brief' ? await AI.brief(sym, f, note(sym.s)?.brief, { signal }) : await AI.projections(sym, f, last, { signal });
+    const { r, whole } = await (kind === 'brief' ? AI.brief(sym, f, note(sym.s)?.brief, { signal, say }) : AI.projections(sym, f, last, { signal, say }));
     r.at = Date.now();
     save(`${kind}.${sym.s}`, r);
     applySaved(sym.s); noteChanged(sym.s);
+    return whole ? '' : 'Claude’s answer broke off before the end, so this is shorter than usual. Press the button again for a full one.';
   }, () => { if (cur() === sym) drawPanel(); });
 }
 function refreshWeek() {
-  return run('week', async signal => {
+  return run('week', 'Claude is starting.', async (signal, say) => {
     const lines = await Promise.all(SYMBOLS.filter(s => s.type === 'stock').map(async sym => {
       if (quotes[sym.s]?.line) return quotes[sym.s].line;                  // worked out when the prices were saved
       const b = await loadBase(sym, '1d').catch(() => null);
       return b && weekLine(sym, b, px(sym.s));
     }));
-    const r = await AI.week(lines.filter(Boolean).join('\n'), { signal });
-    r.at = Date.now();
-    save('week', r); setWeek(r);
+    // A list that broke off half-way is kept for some hours, and the next click goes on from there.
+    const d = local('draft'), old = d && Date.now() - d.at < 6 * 36e5 ? d.v : null;
+    const { r, left, cut } = await AI.week([`Prices saved ${nyStamp()}.`, ...lines.filter(Boolean)].join('\n'), old, { signal, say, keep: v => keep('draft', { at: Date.now(), v }) });
+    if (!left) keep('draft', null);
+    if (r) { r.at = Date.now(); save('week', r); setWeek(r); }
+    return !left ? '' : `${AI.explain(cut, '') || 'Claude left some stocks out.'} ${r ? `The new list is here, but ${left} of the 20 stocks are missing.` : 'The old list stays for now.'} What Claude has written is kept: press “Update with Claude” to finish the list.`;
   }, () => { if (S.view === 'week') drawWeek(); });
 }
 async function askClaude(q) {
   const sym = cur(), ctl = new AbortController(), a = { q, text: '', stop: () => ctl.abort() };
+  let begun = false;
+  const show = t => { a.text = t; if (panel.answerEl?.isConnected && cur() === sym) panel.answerEl.textContent = t; };
   panel.asked.set(sym.s, a); drawPanel();
   try {
     const f = await factText(sym), n = note(sym.s);
-    const r = await AI.ask(sym, f, { briefing: n?.brief && { bottom: n.brief.bottom, points: n.brief.points, news: n.brief.news.map(x => [x.d, x.h, x.why]), next: n.brief.next }, projections: n?.proj, thisWeek: pickOf(sym.s) }, q, { signal: ctl.signal, onText: ({ text }) => { a.text = text; if (panel.answerEl?.isConnected && cur() === sym) panel.answerEl.textContent = text; } });
+    const r = await AI.ask(sym, f, { briefing: n?.brief && { bottom: n.brief.bottom, points: n.brief.points, news: n.brief.news.map(x => [x.d, x.h, x.why]), next: n.brief.next }, projections: n?.proj, thisWeek: pickOf(sym.s) }, q, { signal: ctl.signal, say: show, onText: t => { begun = true; show(t); } });
     a.text = r.text; a.sources = r.sources;
-  } catch (e) { a.text = a.text || AI.explain(e, '') || 'Stopped.'; }
+  } catch (e) { a.text = [begun && a.text, AI.explain(e, '')].filter(Boolean).join('\n\n') || 'Stopped.'; }
   a.stop = null;
   if (cur() === sym) drawPanel();
 }

@@ -34,7 +34,7 @@ function askClaude(prompt, res) {
     const p = spawn('claude', ['-p', '--output-format', 'text', '--allowedTools', 'WebSearch'], { cwd: tmpdir(), shell: process.platform === 'win32' });
     let out = '', err = '';
     p.stdout.on('data', d => out += d); p.stderr.on('data', d => err += d);
-    p.on('error', fail); p.on('close', c => (c === 0 ? done(out.trim()) : fail(new Error(err.trim().split('\n')[0] || 'claude stopped'))));
+    p.on('error', fail); p.on('close', c => (c === 0 ? done(out.trim()) : fail(new Error((err.trim() || out.trim()).split('\n')[0] || 'claude stopped'))));
     res.on('close', () => { if (p.exitCode === null) p.kill(); });     // the reader pressed Stop or left the page
     p.stdin.on('error', () => {});                                     // it stopped before it had read everything: 'close' above gives the reason
     p.stdin.end(prompt);
@@ -56,7 +56,13 @@ async function api(url, req, res) {
     case '/api/claude': {
       if (req.method === 'GET') return [200, TYPE['.json'], JSON.stringify({ ready: claude })];
       if (!claude || !own(req)) return [403, 'text/plain', 'Not available'];
-      return [200, TYPE['.json'], JSON.stringify({ text: await askClaude(String(JSON.parse(await body(req)).prompt || ''), res) })];
+      const { prompt } = JSON.parse(await body(req));
+      // An answer takes minutes. A space every few seconds keeps the line open, and spaces before JSON mean nothing.
+      res.writeHead(200, { 'content-type': TYPE['.json'], 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      res.write(' '); const beat = setInterval(() => res.write(' '), 5000);
+      const r = await askClaude(String(prompt || ''), res).then(text => ({ text }), e => ({ error: e.message }));
+      clearInterval(beat); res.end(JSON.stringify(r));
+      return [];
     }
   }
   return [404, 'text/plain', 'Not found'];

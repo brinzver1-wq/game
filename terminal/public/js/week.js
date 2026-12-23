@@ -3,7 +3,7 @@
 import { fmtPct, fmtPrice } from './chart.js';
 import { tzOffset } from './data.js';
 import { BY_ID } from './symbols.js';
-import { money, stamp } from './panel.js';
+import { money, stamp, busyLine, warnLine } from './panel.js';
 import { h, fill, icon, spark, out } from './dom.js';
 
 const NY = 'America/New_York';
@@ -15,7 +15,7 @@ const BIAS = { up: ['up', 'Leaning up'], down: ['dn', 'Leaning down'], both: ['f
 
 let calOpen = null;   // the reader’s choice for the calendar; until then it is open where it has its own column
 
-/** x: { week, quotes, outside(s), ai, busy, message, open(s), refresh(), stop() } */
+/** x: { week, quotes, outside(s), ai, job, message, open(s), refresh() } */
 export function renderWeek(el, x) {
   const W = x.week;
   if (!W) { fill(el, h('p', { class: 'mute pad', text: W === null ? 'The weekly list could not be loaded.' : 'Loading the weekly list…' })); return; }
@@ -24,10 +24,9 @@ export function renderWeek(el, x) {
   const next = W.cal.map(c => ({ name: c.name, t: nyTime(c.t) })).find(e => e.t > now), open = calOpen ?? matchMedia('(min-width: 1400px)').matches;
   fill(el, h('div', { class: 'week' },
     h('header', { class: 'w-head' },
-      h('div', null, h('h1', { text: '20 to watch this week' }), h('p', { class: 'mute', text: `Written ${stamp(W.at)}` })),
-      x.ai && (x.busy ? h('button', { class: 'btn', type: 'button', onclick: x.stop }, icon('close'), 'Stop') : h('button', { class: 'btn', type: 'button', id: 'refresh-week', onclick: x.refresh }, icon('refresh'), 'Update with Claude'))),
-    x.busy && h('p', { class: 'busy', role: 'status', text: 'Claude is reading the news and rebuilding the list. You can go back to the charts in the meantime.' }),
-    x.message && h('p', { class: 'warn', role: 'status', text: x.message }),
+      h('div', null, h('h1', { text: `${W.picks.length} to watch this week` }), h('p', { class: 'mute', text: `Written ${stamp(W.at)}` })),
+      x.ai && (x.job ? h('button', { class: 'btn', type: 'button', id: 'stop-week', onclick: () => x.job.stop() }, icon('close'), 'Stop') : h('button', { class: 'btn', type: 'button', id: 'refresh-week', onclick: x.refresh }, icon('refresh'), 'Update with Claude'))),
+    x.job ? busyLine(x.job) : x.message && warnLine(x.message),
     h('p', { class: 'lead', text: W.intro }),
     h('nav', { class: 'w-jump', 'aria-label': 'Jump to a symbol' }, W.picks.map(p => {
       const [ic, word] = BIAS[p.bias] || BIAS.both;

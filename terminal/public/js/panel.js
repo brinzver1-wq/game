@@ -36,6 +36,17 @@ const IMPACT = { 1: ['up', 'Helps'], 0: ['flat', 'Mixed'], '-1': ['dn', 'Hurts']
 
 export const TABS = [['brief', 'Briefing'], ['proj', 'Projections'], ['stats', 'Numbers']];
 
+/** What came of it. A new message lights up for a moment, so a second try that ends the same way is still seen to have happened. */
+export const warnLine = m => h('p', { class: 'warn' + (Date.now() - m.at < 800 ? ' new' : ''), role: 'status', text: m.text });
+
+/** The line that says what Claude is doing, and for how long already. Given the line on screen, it only changes what is different. */
+export function busyLine(J, el = h('p', { class: 'busy', data: { job: J.key } }, h('span', { role: 'status' }), h('span', { class: 'mute', 'aria-hidden': 'true' }))) {
+  const s = Math.floor((Date.now() - J.t0) / 1000), t = J.note + (J.ask && !J.note.includes('Allow') ? ' If you are asked for access, choose “Allow”.' : ''), [note, clock] = el.children;
+  if (note.textContent !== t) note.textContent = t;
+  clock.textContent = ` ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  return el;
+}
+
 export class Panel {
   constructor(el, hooks) {
     this.el = el; this.hooks = hooks; this.tab = 'brief'; this.asked = new Map(); this.typed = new Map(); this.how = false;
@@ -70,9 +81,9 @@ export class Panel {
       J && h('button', { class: 'btn', type: 'button', id: 'stop-' + kind, onclick: () => J.stop() }, icon('close'), 'Stop'));
   }
   status(kind) {
-    if (this.hooks.job(kind)) return h('p', { class: 'busy', role: 'status', text: 'Claude is searching the web and writing. You can keep using the chart.' });
-    const m = this.hooks.message(kind);
-    return m ? h('p', { class: 'warn', role: 'status', text: m }) : null;
+    const J = this.hooks.job(kind), m = this.hooks.message(kind);
+    if (J) return busyLine(J);
+    return m ? warnLine(m) : null;
   }
 
   // ---------------------------------------------------------------- briefing
@@ -130,9 +141,7 @@ export class Panel {
           h('i', { class: 'now', style: { left: at(px) } }), h('i', { class: 'dot', style: { left: at(x.base) } })),
         h('div', { class: 'cases' }, [['bear', x.bear, 0], ['base', x.base, 1], ['bull', x.bull, 2]].map(([n, v, i]) => h('div', { class: 'case ' + n }, h('span', { class: 'mute', text: names[i] }), h('b', { text: est(sym, v) }), moved(sym, v, px), h('span', { class: 'mute', text: `${x.p[i]}% chance` })))),
         h('p', { text: x.why }))),
-      h('div', { class: 'two' },
-        h('section', null, h('h3', { text: 'What would push it up' }), h('ul', { class: 'points' }, P.up.map(t => h('li', { text: t })))),
-        h('section', null, h('h3', { text: 'What would push it down' }), h('ul', { class: 'points' }, P.down.map(t => h('li', { text: t }))))),
+      h('div', { class: 'two' }, [['What would push it up', P.up], ['What would push it down', P.down]].map(([t, a]) => a.length > 0 && h('section', null, h('h3', { text: t }), h('ul', { class: 'points' }, a.map(x => h('li', { text: x })))))),
       P.flip && h('section', null, h('h3', { text: 'What would change this view' }), h('p', { text: P.flip })),
       P.src?.length > 0 && h('p', { class: 'mute srcs' }, 'Sources: ', P.src.map((s, i) => [i ? ', ' : '', out(s.url, s.t)])),
       h('details', { open: this.how, ontoggle: e => { this.how = e.currentTarget.open; } }, h('summary', { id: 'how', text: 'How these numbers are built' }),

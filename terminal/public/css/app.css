@@ -173,6 +173,8 @@ body[data-view="week"] .center, body[data-view="week"] .side, body[data-view="we
 .warn, .busy { padding: 10px 12px; background: var(--panel); border-radius: 4px; }
 .busy::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); margin-right: 9px; animation: beat 1.1s ease-in-out infinite alternate; }
 @keyframes beat { from { opacity: .35; } }
+.warn.new { animation: glow .9s ease-out; }
+@keyframes glow { from { background: var(--accent); color: var(--onaccent); } }
 .link { font: inherit; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--mute); text-align: left; }
 .onlist { background: var(--panel); border-radius: 4px; padding: 12px 14px; }
 .next { display: grid; grid-template-columns: 54px 1fr; gap: 7px 10px; }
