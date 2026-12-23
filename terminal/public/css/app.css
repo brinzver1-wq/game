@@ -74,7 +74,7 @@ body:not([data-view="chart"]) :is(.center, .side, .layouts) { display: none; }
 .list h2 svg { width: 14px; height: 14px; transition: transform .15s ease; }
 .shut h2 svg { transform: rotate(-90deg); }
 .shut .row { display: none; }
-.row { display: grid; grid-template-columns: minmax(0, 1fr) 50px 72px; align-items: center; gap: 6px; width: 100%; min-height: 44px; padding: 3px 14px 3px 16px; text-align: left; }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) 50px 72px; align-items: center; gap: 6px; width: 100%; min-height: 44px; padding: 3px 14px 3px 16px; text-align: left; scroll-margin: 40px 0 4px; }
 .row:hover { background: var(--line); }
 .row .id b { display: block; font-weight: 800; line-height: 1.25; }
 .row .id span { display: block; font-size: 13px; line-height: 1.25; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

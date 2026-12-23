@@ -316,9 +316,9 @@ export class Chart {
       }
       this.snapY = false;
     }
-    this.draw(this.dirty);
-    if (this.dirty & 1) this.hooks.onView?.();
-    this.dirty = 0;
+    const what = this.dirty; this.dirty = 0;         // drawing can ask for another picture, when the price axis has to change its width
+    this.draw(what);
+    if (what & 1) this.hooks.onView?.();
     if (more) { this.dirty = 1 | 2; this.touch(0); }
   }
 
