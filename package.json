@@ -1,0 +1,23 @@
+{
+  "name": "body-id",
+  "private": true,
+  "version": "0.1.0",
+  "description": "BODY ID: one digital body, multiple stores, one universal virtual fitting experience.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/web",
+    "apps/stores"
+  ],
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "esbuild": "^0.28.2",
+    "sharp": "^0.35.6",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
