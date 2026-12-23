@@ -10,3 +10,7 @@ export * from './fit/report.ts';
 export * from './style/color.ts';
 export * from './style/stylist.ts';
 export * from './glb.ts';
+export type { PanelInfo, GarmentMesh } from './garment/pattern.ts';
+export type { TopSpec, Neck } from './garment/top.ts';
+export type { BottomSpec, SkirtSpec } from './garment/bottom.ts';
+export type { ShoeSpec } from './garment/shoes.ts';

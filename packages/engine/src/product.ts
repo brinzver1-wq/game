@@ -76,3 +76,23 @@ export interface FitProduct {
   construction?: Construction;
   sizes: SizeRow[];
 }
+
+export const DETAILS = [
+  'placket', 'zip', 'buttons', 'kangaroo', 'drawstring', 'jeans', 'slant-pockets', 'back-welts', 'crease', 'patch-pockets', 'welt-pockets', 'flap-pockets', 'chest-pocket', 'chest-flaps', 'yoke', 'quilted', 'wide-hem',
+] as const;
+export type Detail = (typeof DETAILS)[number];
+/** How a garment looks. Drawn onto the flat pattern, so stripes, seams and pockets keep their real size. */
+export interface GarmentLook {
+  colour: string;
+  colour2?: string;
+  /** Rib, collar or other contrast parts. */
+  trim?: string;
+  thread?: string;
+  pattern?: 'solid' | 'stripe' | 'pinstripe' | 'check' | 'melange';
+  /** Visible surface. Defaults to the physical fabric. */
+  surface?: FabricName | 'corduroy' | 'ribbed';
+  details?: Detail[];
+  print?: { text: string; colour: string; size: number; place: 'chest' | 'centre' | 'back' };
+  /** Product photo projected onto the front panel; `box` is the torso area as fractions of the image. */
+  photo?: { url: string; box: [number, number, number, number] };
+}

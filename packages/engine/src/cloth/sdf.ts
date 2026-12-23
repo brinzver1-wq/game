@@ -49,10 +49,10 @@ function pointTri2(px: number, py: number, pz: number, P: Float32Array, a: numbe
   return x * x + y * y + z * z;
 }
 
-export function buildSdf(P: Float32Array, T: Uint16Array | Uint32Array, h = 1, yMax = Infinity): Sdf {
+export function buildSdf(P: Float32Array, T: Uint16Array | Uint32Array, h = 1, yMin = -Infinity): Sdf {
   const lo: V3 = [Infinity, Infinity, Infinity], hi: V3 = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < P.length; i += 3) for (let a = 0; a < 3; a++) {
-    if (P[i + 1] > yMax) continue;
+    if (P[Math.floor(i / 3) * 3 + 1] < yMin) continue;
     if (P[i + a] < lo[a]) lo[a] = P[i + a];
     if (P[i + a] > hi[a]) hi[a] = P[i + a];
   }
@@ -67,7 +67,7 @@ export function buildSdf(P: Float32Array, T: Uint16Array | Uint32Array, h = 1, y
   const hits: number[][] = Array.from({ length: ny * nz }, () => []);
   for (let t = 0; t < T.length; t += 3) {
     const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3;
-    if (Math.min(P[a + 1], P[b + 1], P[c + 1]) > yMax + 2) continue;
+    if (Math.max(P[a + 1], P[b + 1], P[c + 1]) < yMin) continue;
     const box = [0, 1, 2].map((k) => [Math.min(P[a + k], P[b + k], P[c + k]) - origin[k], Math.max(P[a + k], P[b + k], P[c + k]) - origin[k]]);
     const i0 = Math.max(0, Math.floor(box[0][0] / h)), i1 = Math.min(nx - 1, Math.ceil(box[0][1] / h));
     const j0 = Math.max(0, Math.floor(box[1][0] / h)), j1 = Math.min(ny - 1, Math.ceil(box[1][1] / h));

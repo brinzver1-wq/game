@@ -1,0 +1,109 @@
+/** Hair as layered strand ribbons that start on the scalp, follow a combing direction and fall with gravity. */
+import * as THREE from 'three';
+import { buildSdf, sampleSdf, type Sdf } from '@bodyid/engine/cloth/sdf';
+import type { BodyAsset } from '@bodyid/engine/body/asset';
+import type { BodyMesh } from '@bodyid/engine/body/model';
+
+export const HAIR_STYLES = ['shaved', 'crop', 'short', 'curly', 'bob', 'long', 'bun'] as const;
+export type HairStyle = (typeof HAIR_STYLES)[number];
+export const HAIR_LABEL: Record<HairStyle, string> = { shaved: 'Shaved', crop: 'Crop', short: 'Short', curly: 'Curly', bob: 'Bob', long: 'Long', bun: 'Bun' };
+const STYLE: Record<Exclude<HairStyle, 'shaved'>, { n: number; len: number; seg: number; width: number; lift: number; stiff: number; curl: number; spread: number }> = {
+  crop: { n: 1700, len: 2.8, seg: 3, width: 1.5, lift: 0.45, stiff: 0.9, curl: 0, spread: 0.5 },
+  short: { n: 1100, len: 7, seg: 6, width: 2, lift: 1.3, stiff: 0.8, curl: 0, spread: 0.22 },
+  curly: { n: 1500, len: 6.5, seg: 9, width: 1.5, lift: 2.4, stiff: 0.85, curl: 0.9, spread: 1 },
+  bob: { n: 620, len: 25, seg: 14, width: 2.6, lift: 0.7, stiff: 0.3, curl: 0, spread: 0.08 },
+  long: { n: 620, len: 46, seg: 22, width: 2.8, lift: 0.7, stiff: 0.25, curl: 0.12, spread: 0.08 },
+  bun: { n: 620, len: 15, seg: 9, width: 2.2, lift: 0.22, stiff: 0.95, curl: 0, spread: 0.04 },
+};
+
+/** 0-1 per body vertex: where hair grows. Measured on the head itself, so it follows every head size. */
+export function scalpWeight(b: BodyMesh): Float32Array {
+  const w = new Float32Array(b.pos.length / 3), eye = b.joints['joint-l-eye'], top = b.landmarks.top, u = (top[1] - eye[1]) / 11.6, cz = (top[2] + b.joints.head[2]) / 2;
+  const sm = (a: number, c: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (c - a))); return t * t * (3 - 2 * t); };
+  for (let i = 0; i < w.length; i++) {
+    const x = Math.abs(b.pos[i * 3]) / u, y = (b.pos[i * 3 + 1] - eye[1]) / u, z = (b.pos[i * 3 + 2] - cz) / u;
+    if (y < -9) continue;
+    // Hairline height over the eyes: high on the forehead, down in front of the ears, lowest at the nape.
+    const front = 6.1 - 0.035 * x * x, line = z > 5.2 ? front : z > 1.6 ? front - (5.2 - z) * (x > 5 ? 1.9 : 0) - (x > 5.6 ? 0.8 : 0) : z > -1.2 ? -0.6 + (z + 1.2) * 0.9 : -5.6 - Math.max(0, 1 - x / 5) * 0.8;
+    // Ears stay bare.
+    const ear = z > -1.6 && z < 2.2 && y < 2.4 && x > 6.9 ? 0 : 1;
+    w[i] = sm(line - 0.6, line + 0.5, y) * ear;
+  }
+  return w;
+}
+
+/** One lock of hair: solid in the middle, frayed at the sides, ending in a few pointed tips. */
+function strandTexture(): THREE.Texture {
+  const W = 128, H = 512, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d')!; let seed = 11; const r = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  g.clearRect(0, 0, W, H); g.lineCap = 'round';
+  for (let i = 0; i < 520; i++) {
+    const u = (r() + r()) / 2, x = 5 + u * (W - 10), mid = 1 - Math.abs(u - 0.5) * 2, len = H * (0.42 + 0.56 * Math.min(1, mid * 1.5) * (0.72 + 0.28 * r())), v = Math.round(118 + 112 * r() * r() + 25 * r()), tip = (Math.round(u * 4) / 4) * (W - 30) + 15;
+    g.strokeStyle = `rgb(${v},${v},${v})`; g.lineWidth = 1.2 + r() * 2.4; g.beginPath(); g.moveTo(x, -4); g.bezierCurveTo(x + (r() - 0.5) * 5, len * 0.4, x + (r() - 0.5) * 8, len * 0.72, x + (tip - x) * 0.55, len); g.stroke();
+  }
+  const t = new THREE.CanvasTexture(c); t.anisotropy = 8; t.flipY = false; return t;
+}
+let strands: THREE.Texture | null = null;
+
+export class HairView {
+  readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>;
+  private readonly asset: BodyAsset;
+  constructor(asset: BodyAsset) {
+    this.asset = asset; strands ??= strandTexture();
+    const m = new THREE.MeshPhysicalMaterial({ map: strands, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.62, vertexColors: true, specularIntensity: 0.35 });
+    this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), m); this.mesh.castShadow = true; this.mesh.receiveShadow = true; this.mesh.frustumCulled = false;
+  }
+  // The texture averages about 65 % grey, so the tint is lifted to end up at the chosen colour.
+  setColour(hex: string) { this.mesh.material.color.set(hex).multiplyScalar(1.9); }
+  build(b: BodyMesh, style: HairStyle, scalp: Float32Array) {
+    this.mesh.visible = style !== 'shaved'; if (style === 'shaved') return;
+    const o = STYLE[style], P = b.pos, T = b.tris, reach = style === 'long' ? 62 : 34, sdf: Sdf = buildSdf(P, T, 1, b.height - reach), s = new Float64Array(4);
+    let seed = 4242; const r = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    // Triangles of the scalp, weighted by area.
+    const list: number[] = [], cum: number[] = []; let total = 0;
+    for (let t = 0; t < T.length; t += 3) { const k = (scalp[T[t]] + scalp[T[t + 1]] + scalp[T[t + 2]]) / 3; if (k < 0.45) continue; const [a, c, d] = [T[t] * 3, T[t + 1] * 3, T[t + 2] * 3], u = [0, 1, 2].map((q) => P[c + q] - P[a + q]), v = [0, 1, 2].map((q) => P[d + q] - P[a + q]); total += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]); list.push(t); cum.push(total); }
+    const pos: number[] = [], nor: number[] = [], uv: number[] = [], col: number[] = [], idx: number[] = [];
+    const top = b.landmarks.top, scale = b.height / 172, crown = [0, top[1] - 1.5, top[2] - 5], knot = [0, top[1] - 3.2 * scale, top[2] - 11.4 * scale], step = (o.len * scale) / o.seg, part = 1.6;
+    for (let i = 0; i < o.n; i++) {
+      const want = (i + r()) / o.n * total; let lo = 0, hi = cum.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] < want) lo = m + 1; else hi = m; }
+      const t = list[lo]; let a = r(), c = r(); if (a + c > 1) { a = 1 - a; c = 1 - c; }
+      const p = [0, 1, 2].map((q) => P[T[t] * 3 + q] * (1 - a - c) + P[T[t + 1] * 3 + q] * a + P[T[t + 2] * 3 + q] * c);
+      sampleSdf(sdf, p[0], p[1], p[2], s); let gl = Math.hypot(s[1], s[2], s[3]) || 1; let n = [s[1] / gl, s[2] / gl, s[3] / gl];
+      // Combing direction at the root.
+      let d: number[]; const side = p[0] - part > 0 ? 1 : -1, back = (top[2] - p[2]) / 9;
+      if (style === 'bun') d = [knot[0] - p[0], knot[1] - p[1], knot[2] - p[2]];
+      else if (style === 'bob' || style === 'long') d = [side * (p[2] > crown[2] ? 1.1 : 0.7), -0.3, (style === 'long' ? -0.75 : -0.4) - Math.max(0, back) * 0.7];
+      else if (style === 'curly') d = [n[0] + (r() - 0.5) * 0.9, n[1] + 0.2, n[2] + (r() - 0.5) * 0.9];
+      else if (style === 'short') { const front = p[2] > crown[2] && n[1] > 0.45; d = front ? [side * -0.35 + 0.55, 0.25, -0.95] : [side * 0.1, -0.9, -0.45]; }
+      else d = n[1] > 0.5 ? [0.25, 0.1, 0.85] : [0, -0.9, 0.15 * Math.sign(p[2])];
+      d = d.map((v) => v + (r() - 0.5) * o.spread);
+      if (o.stiff < 0.9) { const l = Math.hypot(d[0], d[1], d[2]); for (let e = 0; e < 3; e++) p[e] -= (d[e] / l) * 0.7; } // start a little before the root so partings stay closed
+      const layer = 0.12 + r() * o.lift * (style === 'short' ? (n[1] > 0.35 ? 1.25 : 0.32) : 1), len = (0.78 + r() * 0.3) * (style === 'short' ? 0.3 + 0.7 * Math.min(1, Math.max(0, (n[1] - 0.05) / 0.45)) : 1), tone = 0.7 + r() * 0.5, w0 = o.width * (0.7 + r() * 0.6) * scale, phase = r() * 6.28, start = pos.length / 3;
+      const steps = o.seg; let q = p.slice();
+      for (let k = 0; k <= steps; k++) {
+        const f = k / steps; sampleSdf(sdf, q[0], q[1], q[2], s); gl = Math.hypot(s[1], s[2], s[3]); if (gl > 0.2) n = [s[1] / gl, s[2] / gl, s[3] / gl];
+        const off = layer * Math.min(1, f * 3.2 + 0.15); if (s[0] < off && gl > 0.2) for (let e = 0; e < 3; e++) q[e] += n[e] * (off - s[0]);
+        const dl = Math.hypot(d[0], d[1], d[2]) || 1, dir = d.map((v) => v / dl); let x = [dir[1] * n[2] - dir[2] * n[1], dir[2] * n[0] - dir[0] * n[2], dir[0] * n[1] - dir[1] * n[0]]; const xl = Math.hypot(x[0], x[1], x[2]) || 1; x = x.map((v) => v / xl);
+        const wd = w0 * (k === 0 ? 0.8 : 1 - f * 0.25), sway = o.curl ? Math.sin(phase + f * (style === 'curly' ? 9 : 7)) * o.curl : 0;
+        for (const g of [-1, 1]) { pos.push(q[0] + x[0] * (g * wd * 0.5 + sway), q[1] + x[1] * (g * wd * 0.5 + sway), q[2] + x[2] * (g * wd * 0.5 + sway)); const nx = n.map((v, e) => v + x[e] * g * 0.35), nl = Math.hypot(nx[0], nx[1], nx[2]); nor.push(nx[0] / nl, nx[1] / nl, nx[2] / nl); uv.push(g * 0.5 + 0.5, f * 0.98 + 0.01); const c2 = tone * (0.55 + 0.45 * Math.min(1, f * 2.2 + layer * 0.35)); col.push(c2, c2, c2); }
+        if (k === steps) break;
+        // Hair is held up by the head; past its widest point it simply falls.
+        const fall = style === 'crop' || style === 'bun' ? 0 : (1 - o.stiff) * (n[1] < 0.25 ? 1.6 : 0.5); d = [dir[0] * (1 - fall * 0.5), dir[1] - fall, dir[2] * (1 - fall * 0.5)];
+        if (style === 'bun') { d = [knot[0] - q[0], knot[1] - q[1], knot[2] - q[2]]; const dk = Math.hypot(d[0], d[1], d[2]); if (dk < step) { q = knot.slice(); continue; } }
+        if (gl > 0.2 && s[0] < layer + 0.6) { const dn = d[0] * n[0] + d[1] * n[1] + d[2] * n[2]; if (dn < 0 || style === 'bun' || style === 'short') for (let e = 0; e < 3; e++) d[e] -= n[e] * dn * (style === 'short' && dn > 0 ? 0.35 : 1); }
+        if (style === 'long' && q[1] < b.landmarks.nape[1] + 4) {
+          // Below the jaw, long hair is gathered behind the shoulders instead of spreading over them like a cape.
+          const tx = Math.max(-9.5, Math.min(9.5, q[0])), tz = b.landmarks.nape[2] - 1.5 - 2.5 * Math.min(1, (b.landmarks.nape[1] + 4 - q[1]) / 14); d[0] += (tx - q[0]) * 0.16; d[2] += (tz - q[2]) * 0.22;
+        }
+        const ln = Math.hypot(d[0], d[1], d[2]) || 1; for (let e = 0; e < 3; e++) q[e] += (d[e] / ln) * step * len;
+      }
+      for (let k = 0; k < steps; k++) { const v = start + k * 2; idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); }
+    }
+    if (style === 'bun') { // the knot itself
+      const R = 3.6 * scale, c = [knot[0], knot[1], knot[2] - 1.4 * scale];
+      for (let i = 0; i < 160; i++) { const ax = [r() - 0.5, r() - 0.5, r() - 0.5], al = Math.hypot(...ax), A = ax.map((v) => v / al), h = Math.abs(A[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]; let u = [A[1] * h[2] - A[2] * h[1], A[2] * h[0] - A[0] * h[2], A[0] * h[1] - A[1] * h[0]]; const ul = Math.hypot(...u); u = u.map((v) => v / ul); const v = [A[1] * u[2] - A[2] * u[1], A[2] * u[0] - A[0] * u[2], A[0] * u[1] - A[1] * u[0]], from = r() * 6.28, start = pos.length / 3, tone = 0.6 + r() * 0.5, rr = R * (0.9 + r() * 0.14);
+        for (let k = 0; k <= 7; k++) { const th = from + k * 0.42, n = u.map((q, e) => q * Math.cos(th) + v[e] * Math.sin(th)); for (const g of [-1, 1]) { pos.push(...n.map((q, e) => c[e] + q * rr * (e === 1 ? 0.86 : 1) + A[e] * g * 0.7)); nor.push(...n); uv.push(g * 0.5 + 0.5, (k / 7) * 0.8 + 0.02); col.push(tone, tone, tone); } if (k < 7) { const q = start + k * 2; idx.push(q, q + 1, q + 2, q + 1, q + 3, q + 2); } } }
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
+    this.mesh.geometry.dispose(); this.mesh.geometry = g; void this.asset;
+  }
+}

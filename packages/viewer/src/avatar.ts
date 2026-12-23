@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import type { BodyAsset } from '@bodyid/engine/body/asset';
 import type { BodyMesh } from '@bodyid/engine/body/model';
+import { smoothNormals } from '@bodyid/engine/glb';
+import { HairView, scalpWeight, type HairStyle } from './hair.ts';
 
 export interface AvatarLook {
   skin: string;
   hair: string;
-  hairStyle: string;
+  hairStyle: HairStyle;
   eyes: string;
 }
 export const DEFAULT_LOOK: AvatarLook = { skin: '#c68f6d', hair: '#2b1d16', hairStyle: 'short', eyes: '#5b4330' };
@@ -25,22 +27,23 @@ export function makeSkinMaterial(tex: AvatarTextures, look: AvatarLook) {
     uSkinMasks: { value: tex.skinMasks }, uLayerMask: { value: tex.layerMask },
     uSkin: { value: new THREE.Color(look.skin) }, uBrow: { value: new THREE.Color(look.hair) }, uLayer: { value: new THREE.Color('#d9d8d3') },
   };
-  const m = new THREE.MeshPhysicalMaterial({ roughness: 0.56, sheen: 0.35, sheenRoughness: 0.45, sheenColor: new THREE.Color('#ff9d7a'), specularIntensity: 0.55 });
+  const m = new THREE.MeshPhysicalMaterial({ roughness: 0.56, sheen: 0.22, sheenRoughness: 0.5, sheenColor: new THREE.Color('#ffc2ac'), specularIntensity: 0.5 });
   m.defines = { ...m.defines, USE_UV: '' };
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uniforms);
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObj;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj=position;');
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float scalp; varying float vScalp; varying vec3 vObj;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj=position; vScalp=scalp;');
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vObj; uniform sampler2D uSkinMasks,uLayerMask; uniform vec3 uSkin,uBrow,uLayer; float gLayer;\n${NOISE}`)
+      .replace('#include <common>', `#include <common>\nvarying float vScalp; varying vec3 vObj; uniform sampler2D uSkinMasks,uLayerMask; uniform vec3 uSkin,uBrow,uLayer; float gLayer;\n${NOISE}`)
       .replace('#include <map_fragment>', /* glsl */ `
         vec3 sm=texture2D(uSkinMasks,vUv).rgb, lm=texture2D(uLayerMask,vUv).rgb; gLayer=lm.r;
-        vec3 skin=uSkin; float lum=dot(skin,vec3(.3,.59,.11));
+        vec3 skin=uSkin; float lum=dot(skin,vec3(.3,.59,.11)); skin=mix(vec3(lum),skin,.84);
         float mott=vnoise(vObj*.55)*.6+vnoise(vObj*2.3)*.4;
         skin*=mix(vec3(.955,.94,.935),vec3(1.035,1.03,1.02),mott);
         skin=mix(skin,skin*vec3(1.08,.80,.74),sm.g*.62);
         skin=mix(skin,skin*mix(vec3(.80,.50,.48),vec3(.95,.60,.58),lum),sm.r*.8);
         skin=mix(skin,skin*vec3(1.05,.93,.9)+.03,lm.b*.6);
         skin=mix(skin,uBrow*.75,clamp(sm.b*1.15,0.,1.)*.92);
+        float hs=smoothstep(.15,.85,vScalp+(vnoise(vObj*9.)-.5)*.5); skin=mix(skin,uBrow*.62+skin*.10,hs*(.72+.2*vnoise(vObj*14.)));
         vec3 fab=uLayer*(.96+.06*vnoise(vObj*vec3(9.,3.,9.))); fab*=1.-lm.g*.2;
         diffuseColor.rgb=mix(skin,fab,gLayer);`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor-sm.r*.14+(mott-.5)*.12,.9,gLayer);');
@@ -75,28 +78,41 @@ export class AvatarView {
   private readonly eyes: THREE.Mesh[] = [];
   private readonly eyeMat: ReturnType<typeof eyeMaterial>;
   private readonly asset: BodyAsset;
+  private readonly hair: HairView;
+  private look: AvatarLook;
+  private current: BodyMesh | null = null;
+  private scalp: Float32Array | null = null;
   constructor(asset: BodyAsset, tex: AvatarTextures, look: AvatarLook = DEFAULT_LOOK) {
-    this.asset = asset;
+    this.asset = asset; this.look = look;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(asset.render.n * 3), 3));
     g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(asset.render.n * 3), 3));
     g.setAttribute('uv', new THREE.BufferAttribute(asset.render.uv, 2));
+    g.setAttribute('scalp', new THREE.BufferAttribute(new Float32Array(asset.render.n), 1));
     g.setIndex(new THREE.BufferAttribute(asset.render.tri, 1));
     this.body = new THREE.Mesh(g, makeSkinMaterial(tex, look));
     this.body.castShadow = this.body.receiveShadow = true;
     this.body.frustumCulled = false;
     this.eyeMat = eyeMaterial(look.eyes);
     for (let i = 0; i < 2; i++) this.eyes.push(new THREE.Mesh(new THREE.SphereGeometry(1, 32, 24), this.eyeMat));
-    this.group.add(this.body, ...this.eyes);
+    this.hair = new HairView(asset); this.hair.setColour(look.hair);
+    this.group.add(this.body, ...this.eyes, this.hair.mesh);
   }
   setLook(look: AvatarLook) {
     this.body.material.look.uSkin.value.set(look.skin);
     this.body.material.look.uBrow.value.set(look.hair);
     this.eyeMat.look.uIris.value.set(look.eyes);
+    this.hair.setColour(look.hair);
+    const restyle = look.hairStyle !== this.look.hairStyle;
+    this.look = look;
+    if (restyle) this.restyle();
   }
-  setBody(b: BodyMesh, hidden?: Uint8Array) {
+  /** Rebuilds the hair. Separate from `setBody`, because it is too slow to run on every slider step. */
+  restyle() { if (this.current && this.scalp) this.hair.build(this.current, this.look.hairStyle, this.scalp); }
+  setBody(b: BodyMesh, hidden?: Uint8Array, o: { hair?: boolean } = {}) {
+    this.current = b;
     const { render } = this.asset, p = this.body.geometry.attributes.position as THREE.BufferAttribute, nrm = this.body.geometry.attributes.normal as THREE.BufferAttribute;
-    const N = vertexNormals(b.pos, b.tris), P = p.array as Float32Array, Q = nrm.array as Float32Array;
+    const N = smoothNormals(b.pos, b.tris), P = p.array as Float32Array, Q = nrm.array as Float32Array;
     for (let i = 0; i < render.n; i++) {
       const v = render.vert[i] * 3;
       // Skin under clothing is pulled slightly inwards so that it can never poke through the fabric.
@@ -104,6 +120,10 @@ export class AvatarView {
       for (let a = 0; a < 3; a++) { P[i * 3 + a] = b.pos[v + a] - N[v + a] * k; Q[i * 3 + a] = N[v + a]; }
     }
     p.needsUpdate = nrm.needsUpdate = true;
+    const sc = this.body.geometry.attributes.scalp as THREE.BufferAttribute; this.scalp = scalpWeight(b);
+    for (let i = 0; i < render.n; i++) (sc.array as Float32Array)[i] = this.scalp[render.vert[i]];
+    sc.needsUpdate = true;
+    if (o.hair !== false) this.restyle();
     this.body.geometry.computeBoundingSphere();
     ['joint-l-eye', 'joint-r-eye'].forEach((n, i) => {
       const e = b.joints[n];
@@ -112,17 +132,4 @@ export class AvatarView {
       this.eyes[i].rotation.set(0.02, i ? -0.03 : 0.03, 0);
     });
   }
-}
-
-/** Area-weighted normals on the welded mesh, so UV seams stay invisible. */
-export function vertexNormals(p: Float32Array, tri: Uint16Array | Uint32Array): Float32Array {
-  const n = new Float32Array(p.length);
-  for (let t = 0; t < tri.length; t += 3) {
-    const a = tri[t] * 3, b = tri[t + 1] * 3, c = tri[t + 2] * 3;
-    const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
-    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
-    for (const i of [a, b, c]) { n[i] += x; n[i + 1] += y; n[i + 2] += z; }
-  }
-  for (let i = 0; i < n.length; i += 3) { const l = Math.hypot(n[i], n[i + 1], n[i + 2]) || 1; n[i] /= l; n[i + 1] /= l; n[i + 2] /= l; }
-  return n;
 }
