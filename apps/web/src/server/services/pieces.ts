@@ -19,14 +19,15 @@ function shoeSize(p: ProductRow, body: BodyProfile): string | undefined {
 export const startSize = (p: ProductRow, body: BodyProfile, wanted?: string | null): string | null => p.sizes.find((s) => s.label === wanted)?.label ?? (p.category === 'shoes' ? shoeSize(p, body) : reportFor(p, body)?.recommended) ?? p.sizes[0]?.label ?? null;
 
 export const slotOf = (p: ProductRow) => CATEGORY[p.category].slot;
-/** One piece per place on the body. A dress takes the place of a top and a bottom. Later pieces win, the selected one always stays. */
+/** One piece per place on the body. A dress takes the place of a top and a bottom. Later pieces win, the selected one always stays and comes first. */
 export function settle(items: LookItem[], products: Products): LookItem[] {
-  const out: LookItem[] = [], ordered = [...items].sort((a, b) => Number(b.source === 'selected') - Number(a.source === 'selected'));
   const clash = (a: string, b: string) => a === b || (a === 'dress' && (b === 'top' || b === 'bottom')) || (b === 'dress' && (a === 'top' || a === 'bottom'));
-  const first = ordered[0]?.source === 'selected' ? ordered.shift()! : null;
-  if (first) out.push(first);
-  for (const i of ordered.reverse()) { const s = slotOf(products.get(i.productId)!); if (s === 'accessory' ? out.some((o) => o.productId === i.productId) : out.some((o) => clash(s, slotOf(products.get(o.productId)!)))) continue; out.push(i); }
-  return out;
+  const main = items.filter((i) => i.source === 'selected'), rest: LookItem[] = [];
+  for (const i of items.filter((q) => q.source !== 'selected').reverse()) {
+    const s = slotOf(products.get(i.productId)!), worn = [...main, ...rest];
+    if (!worn.some((o) => (s === 'accessory' ? o.productId === i.productId : clash(s, slotOf(products.get(o.productId)!))))) rest.unshift(i);
+  }
+  return [...main, ...rest];
 }
 
 export async function itemViews(userId: string, items: LookItem[], body: BodyProfile | null) {

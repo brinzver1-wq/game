@@ -39,6 +39,12 @@ describe('the first look', () => {
     const s = await open('Corner hoodie'); expect(s.items[1]).toMatchObject({ source: 'owned', size: '40', product: { name: 'Straight jean' } });
     expect((await me.app('DELETE', `/wardrobe/${w.body.id}`)).status).toBe(200);
   });
+  it('keeps the pieces in order, and lets a new piece take the place of an old one', async () => {
+    const s = await open('Everyday tee'), order = (v: { items: Item[] }) => v.items.map((i) => i.product.name), set = async (items: unknown[]) => (await me.app('PATCH', `/tryons/${s.id}`, { items })).body, strip = ({ productId, colour, size, source }: Item) => ({ productId, colour, size, source });
+    expect(order(s)).toEqual(['Everyday tee', 'Straight jean', 'Court shoe']); expect(order(await set(s.items.map(strip)))).toEqual(order(s));
+    const swapped = await set([...s.items.map(strip), { productId: idOf.get('Mens jean'), source: 'suggested' }]); expect(order(swapped)).toEqual(['Everyday tee', 'Court shoe', 'Mens jean']);
+    expect((await me.app('PATCH', `/tryons/${s.id}`, { items: s.items.slice(1).map(strip) })).body.error.code).toBe('main_item_missing');
+  });
   it('keeps the rest of the outfit when the same piece is compared in another size', async () => {
     const a = await open('Everyday tee', { size: 'M' }); await me.app('PATCH', `/tryons/${a.id}`, { items: a.items.filter((i) => i.product.name !== 'Court shoe').map(({ productId, colour, size, source }) => ({ productId, colour, size, source })) });
     const b = await open('Everyday tee', { size: 'L', like: a.id }); expect(b.items[0].size).toBe('L'); expect(names(b)).toEqual(['Everyday tee', 'Straight jean']);
