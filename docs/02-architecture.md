@@ -200,6 +200,18 @@ lets one of them migrate.
 
 These rules are covered by `apps/web/test/access.test.ts`.
 
+## The preview page
+
+`npm run preview` builds a page that shows the product without any server. It is made from the real code: the same screens,
+services, database schema, public API and `widget.js`. The database is Postgres compiled for the browser, the 3D engine
+runs in a worker on the visitor's device, and the two shops are saved copies of the demo shops. Everything is kept in
+the visitor's browser.
+
+Only what needs a server is replaced, by the files in `apps/web/tools/preview`: login (there are no accounts), file
+storage, picture processing and the web framework's routing. `build.ts` lists every replacement.
+
+It is for showing and testing. A real shop cannot reach it, and nothing follows a person to another device.
+
 ## Decisions
 
 | Decision | Reason |
@@ -222,4 +234,4 @@ These rules are covered by `apps/web/test/access.test.ts`.
   people before the percentages mean much.
 - **Scale.** Simulations run inside the web server and the queue is in memory. A restart fails running jobs, and rate
   limits count per server. For more traffic, move the worker to its own service with a database queue. The engine also
-  runs in the browser, so the calculation could move to the shopper's device.
+  runs in the browser, as the preview page shows, so the calculation could move to the shopper's device.

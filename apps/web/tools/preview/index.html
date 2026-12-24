@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BODY ID preview</title>
+<meta name="claude:search" content="A working preview of BODY ID, a virtual try-on app for clothes. Pick a demo body or enter your own measurements, open one of two invented shops, press Try it on with BODY ID, and see the product on your 3D body. Compare sizes, change the outfit, save looks and go back to the shop. Everything runs inside the page.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="shell.css">
+</head>
+<body>
+<header class="tabs-bar">
+  <nav aria-label="Open pages">
+    <button type="button" data-tab="app" aria-current="page"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="4.4" r="2.1"/><path d="M6.2 10.2c1.9-1.6 3.8-2.2 5.8-2.2s3.9.6 5.8 2.2M7.4 14c1.4-.9 2.9-1.3 4.6-1.3s3.2.4 4.6 1.3M8.2 17.8c1.1-.6 2.4-.9 3.8-.9s2.7.3 3.8.9M9 21.4c.9-.4 1.9-.6 3-.6s2.1.2 3 .6"/></svg>BODY ID</button>
+    <button type="button" data-tab="norrvik"><i style="--c:#2f3b35"></i>Norrvik</button>
+    <button type="button" data-tab="kiosk"><i style="--c:#e4401f"></i>Kiosk 66</button>
+  </nav>
+  <button type="button" class="help" data-about aria-label="About this preview" title="About this preview">?</button>
+</header>
+<main>
+  <section class="cover" id="cover">
+    <div class="cover-text">
+      <h1>Try BODY ID</h1>
+      <p>This is the working app with its database, its 3D engine and two invented shops, all inside this page. What you enter stays in your browser.</p>
+      <ol>
+        <li>Pick a demo body or enter your own measurements.</li>
+        <li>Open Norrvik or Kiosk 66 at the top, choose a product and press <b>Try it on with BODY ID</b>.</li>
+        <li>Compare sizes, change the outfit, save it, and go back to the shop with your size.</li>
+      </ol>
+      <div class="go"><div class="load" id="load"><progress id="bar" max="1" value="0" aria-label="Loading"></progress><span id="note" role="status">Loading</span></div><button type="button" class="btn solid" id="start" hidden>Start</button></div>
+      <p class="small muted">Different from the installed app: there are no accounts, no real shop can be connected, and pictures on your own photo are a demo without AI. The 3D view is calculated on your device, so an outfit takes a few seconds on a computer and longer on an older phone.</p>
+    </div>
+    <img src="img/look-3.webp" width="940" height="1240" alt="Avatar wearing a camel coat over a bottle green dress">
+  </section>
+  <iframe id="app" title="BODY ID" src="app.html" allow="fullscreen; clipboard-write"></iframe>
+</main>
+<p class="note" id="said" role="status" hidden></p>
+<script src="shell.js"></script>
+</body>
+</html>

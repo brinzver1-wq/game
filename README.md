@@ -35,6 +35,9 @@ Kiosk 66: your body is already there, and **Compare** puts both pieces next to e
 On your phone: `npm run dev:phone` prints an address for the same Wi-Fi. For the phone app, see
 [docs/04](docs/04-mobile-app.md).
 
+To show it to someone: `npm run preview` writes a page to `.data/preview` that runs the whole product inside the browser,
+both shops included. Put that folder on any static web host. It has no accounts, so it is not for customers.
+
 ## What is real and what is a demo
 
 | Part | State |

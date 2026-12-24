@@ -1,0 +1,39 @@
+@import '@fontsource-variable/archivo/wdth.css';
+@import '@fontsource-variable/instrument-sans/index.css';
+@import '../../src/styles/base.css';
+
+html, body { height: 100%; }
+body { display: grid; grid-template-rows: 48px minmax(0, 1fr); height: 100dvh; overflow: hidden; background: var(--studio); }
+.tabs-bar { display: flex; align-items: stretch; justify-content: space-between; background: var(--ink); color: #fff; padding-left: max(4px, calc(var(--gut) - 14px)); }
+.tabs-bar nav { display: flex; overflow-x: auto; scrollbar-width: none; }
+.tabs-bar button { flex: none; display: flex; align-items: center; gap: 8px; min-width: 44px; padding: 0 14px; border: 0; background: none; color: #c9cbc6; font-weight: 600; font-size: 15px; white-space: nowrap; cursor: pointer; transition: color var(--quick); }
+.tabs-bar button:hover { color: #fff; }
+.tabs-bar button[aria-current] { background: var(--studio); color: var(--ink); border-radius: 10px 10px 0 0; margin-top: 6px; }
+.tabs-bar button:focus-visible { outline-color: var(--tape); outline-offset: -4px; }
+.tabs-bar i { width: 12px; height: 12px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1px rgb(255 255 255 / .45); }
+.tabs-bar .help { justify-content: center; font-family: var(--display); }
+main { position: relative; }
+iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--page); }
+iframe[inert] { visibility: hidden; }
+
+.cover { position: absolute; inset: 0; z-index: 2; overflow-y: auto; background: var(--studio); display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: clamp(20px, 5vw, 80px); padding: clamp(24px, 4vw, 56px) var(--gut) 0; align-items: center; justify-content: center; }
+.cover-text { display: grid; gap: 20px; max-width: 560px; justify-self: end; padding-bottom: clamp(24px, 4vw, 56px); }
+.cover h1 { font-size: clamp(36px, 5vw, 60px); }
+.cover ol { display: grid; gap: 10px; counter-reset: n; }
+.cover li { counter-increment: n; display: block; position: relative; padding-left: 34px; }
+.cover li::before { content: counter(n); position: absolute; left: 0; font: 700 20px/1.2 var(--display); }
+.cover img { align-self: end; justify-self: start; max-height: calc(100dvh - 72px); width: auto; }
+.go { display: grid; min-height: 52px; align-items: center; }
+.go .btn { justify-self: start; min-width: 200px; }
+.load { display: grid; gap: 6px; max-width: 360px; font-size: 15px; font-variant-numeric: tabular-nums; }
+/* A tape measure that comes out as the page loads. */
+progress { appearance: none; width: 100%; height: 16px; border: 0; background: rgb(22 24 26 / .1); border-radius: 3px; overflow: hidden; }
+progress::-webkit-progress-bar { background: none; }
+progress::-webkit-progress-value { background: repeating-linear-gradient(90deg, var(--ink) 0 1px, transparent 1px 12px) 0 0 / 100% 6px no-repeat, var(--tape); }
+progress::-moz-progress-bar { background: repeating-linear-gradient(90deg, var(--ink) 0 1px, transparent 1px 12px) 0 0 / 100% 6px no-repeat, var(--tape); }
+.note { position: fixed; z-index: 5; left: 50%; bottom: 24px; translate: -50% 0; width: max-content; max-width: calc(100% - 32px); padding: 12px 18px; border-radius: var(--r); background: var(--ink); color: #fff; font-size: 15px; }
+@media (max-width: 760px) {
+  .tabs-bar button { padding: 0 11px; }
+  .cover { grid-template-columns: minmax(0, 1fr); align-content: start; gap: 8px; padding-top: 24px; } .cover-text { justify-self: stretch; gap: 16px; padding-bottom: 8px; } .cover img { justify-self: center; max-height: none; width: min(74%, 300px); }
+  .go .btn { justify-self: stretch; }
+}
