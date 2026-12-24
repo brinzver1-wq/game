@@ -31,7 +31,8 @@ Measured: building needs less than 1.5 GB of memory. The running app used up to 
    norrvik.try.example.com
    kiosk.try.example.com
    ```
-3. **Get the code** onto the server with `git clone`, and go into the folder.
+3. **Get the code** onto the server with `git clone`, and go into the folder. If the repository is private, give the server a
+   [deploy key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys) first.
 4. **Create the settings.** This writes `.env` with new random secrets. You do not need to install Node.
 
    ```bash
@@ -97,7 +98,8 @@ permanent disk (mounted at `/data`) or S3-compatible storage. Set `APP_URL`, `DA
 
 ## What was tested
 
-The complete setup above ran in a test environment: all 40 browser steps over https, an update, a backup, and restoring it
-on an empty server. **Not tested:** a rented server, and the public certificate, because the test used a private one.
+The complete setup above ran in a test environment: all 40 browser steps over https, an update, removing the demo shops, a
+backup, and restoring it on an empty server. **Not tested:** a rented server, and the public certificate, because the test
+used a private one.
 
 When one server is no longer enough, see [Known limits](02-architecture.md#known-limits).
