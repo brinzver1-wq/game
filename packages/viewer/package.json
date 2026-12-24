@@ -3,6 +3,14 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "exports": { ".": "./src/index.ts", "./look-types": "./src/look-types.ts" },
-  "dependencies": { "@bodyid/engine": "*", "three": "^0.188.0" }
+  "exports": {
+    ".": "./src/index.ts",
+    "./look-types": "./src/look-types.ts",
+    "./studio": "./src/studio.ts"
+  },
+  "dependencies": {
+    "@bodyid/engine": "*",
+    "three": "^0.188.0"
+  },
+  "sideEffects": false
 }

@@ -43,5 +43,7 @@ export class LookView {
   /** 0 = natural fabric, 1 = fit map. Values in between cross-fade. */
   setMode(mode: ViewMode, amount = 1) { for (const m of this.mats) m.controls.uFit.value = mode === 'fit' ? amount : 1 - amount; }
   setFit(amount: number) { for (const m of this.mats) m.controls.uFit.value = amount; }
+  /** Cuts the clothes off along planes. Always keep the same number of planes, otherwise every shader is compiled again. */
+  clip(planes: THREE.Plane[]) { this.group.traverse((o) => { if (o instanceof THREE.Mesh) { const m = o.material as THREE.Material; m.clippingPlanes = planes; m.clipShadows = true; } }); }
   dispose() { for (const t of this.trash) t.dispose(); this.group.removeFromParent(); }
 }

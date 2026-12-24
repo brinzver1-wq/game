@@ -5,3 +5,6 @@ export * from './hair.ts';
 export * from './fabric.ts';
 export * from './atlas.ts';
 export * from './look.ts';
+export * from './tape.ts';
+export * from './overlay.ts';
+export * from './studio.ts';

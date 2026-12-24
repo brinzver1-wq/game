@@ -15,6 +15,8 @@ export default {
   outputFileTracingRoot: root,
   poweredByHeader: false,
   devIndicators: false,
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   // Lets a phone in the same network load the development server (see `npm run dev:phone`).
   allowedDevOrigins: process.env.APP_URL ? [new URL(process.env.APP_URL).hostname] : [],
   async headers() {
@@ -23,7 +25,7 @@ export default {
       // Links from shops contain a one-time token. It must not travel on in a Referer header or end up in a cache.
       { source: '/t/:token', headers: [{ key: 'referrer-policy', value: 'no-referrer' }, { key: 'cache-control', value: 'no-store' }, { key: 'x-robots-tag', value: 'noindex' }] },
       { source: '/widget.js', headers: [{ key: 'cache-control', value: 'public, max-age=300, stale-while-revalidate=86400' }, { key: 'access-control-allow-origin', value: '*' }, { key: 'cross-origin-resource-policy', value: 'cross-origin' }] },
-      { source: '/body/:file(.*\\.(?:bin|webp))', headers: [{ key: 'cache-control', value: 'public, max-age=86400, stale-while-revalidate=604800' }] },
+      { source: '/img/:file*', headers: [{ key: 'cache-control', value: 'public, max-age=86400, stale-while-revalidate=604800' }] },
     ];
   },
 } satisfies NextConfig;

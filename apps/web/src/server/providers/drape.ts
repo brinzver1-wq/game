@@ -1,6 +1,6 @@
 import 'server-only';
 import path from 'node:path';
-import { Worker } from 'node:worker_threads';
+import type { Worker } from 'node:worker_threads';
 import { id } from '../crypto.ts';
 import { env } from '../env.ts';
 import type { DrapeMessage, DrapeTask } from '../worker/drape-worker.ts';
@@ -14,8 +14,9 @@ const state = (): State => (store.__bodyidDrape ??= { jobs: new Map(), queue: []
 
 function spawn(): Slot {
   const file = path.join(env.root, 'apps', 'web', 'src', 'server', 'worker', 'drape-worker.ts');
-  // The path is built at run time on purpose: Node runs this file directly, it must not be bundled.
-  const slot: Slot = { worker: new Worker(/* turbopackIgnore: true */ file, { workerData: { asset: path.join(env.engineDir, 'assets', 'body.bin') } }), job: null };
+  // Node runs this file directly. Loading the class this way keeps the bundler from trying to package the worker.
+  const Thread = process.getBuiltinModule('node:worker_threads').Worker;
+  const slot: Slot = { worker: new Thread(file, { workerData: { asset: path.join(env.engineDir, 'assets', 'body.bin') } }), job: null };
   slot.worker.unref();
   slot.worker.on('message', (m: DrapeMessage) => {
     const s = state(), j = s.jobs.get(m.id);

@@ -11,4 +11,4 @@ export function proxy(req: NextRequest) {
   const headers = new Headers(req.headers); headers.set('x-nonce', nonce); headers.set('content-security-policy', csp); headers.set('x-path', req.nextUrl.pathname + req.nextUrl.search);
   const res = NextResponse.next({ request: { headers } }); res.headers.set('content-security-policy', csp); return res;
 }
-export const config = { matcher: [{ source: '/((?!api|_next/static|_next/image|body/|img/|fonts/|widget.js|favicon.ico|icon|apple-icon|manifest.webmanifest|\\.well-known).*)', missing: [{ type: 'header', key: 'next-router-prefetch' }] }] };
+export const config = { matcher: [{ source: '/((?!api|_next/static|_next/image|img/|widget.js|favicon.ico|icon|apple-icon|manifest.webmanifest|\\.well-known).*)', missing: [{ type: 'header', key: 'next-router-prefetch' }] }] };
