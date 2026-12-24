@@ -50,9 +50,9 @@ flowchart LR
 | Shops, keys and statistics | `services/retailers.ts` |
 | Product catalogue | `services/products.ts` |
 | Handoff between shop and app | `services/handoff.ts` |
-| Try-ons | `services/tryon.ts` |
+| Try-ons, and the pieces in them | `services/tryon.ts`, `services/pieces.ts` |
 | Try-on services | `providers/` |
-| Outfit ideas | `services/styling.ts`, rules in `packages/engine/src/style` |
+| First outfit and outfit ideas | `services/styling.ts`, rules in `packages/engine/src/style` |
 | Saved looks and wardrobe | `services/library.ts` |
 
 **Login** uses [Better Auth](https://better-auth.com) with email and password. The session is stored in the database for 30 days. The
@@ -96,6 +96,21 @@ sequenceDiagram
 
 Neither address contains personal data. The database stores only hashes of the tokens.
 
+## The first outfit
+
+A new try-on never shows a piece on a half-dressed body. The server adds what is missing around the chosen piece: a top to
+trousers, trousers and shoes to a shirt, a shirt under a jacket. No jacket is put over a chosen top, because it would hide it.
+
+- The additions come from the same shop and from the person's own wardrobe, in a size that fits them. A product whose best
+  size is far off is never suggested.
+- With a `department`, women's clothes are combined for people who shop women's clothes, and the same for men. A shop that
+  has nothing there for them is asked for the department of the chosen piece.
+- The chosen piece stays exactly as it was picked and is marked "You picked this". Everything else is marked "Suggested" or
+  "From your wardrobe" and can be swapped or removed. **Full outfit** switches the additions off and on.
+- If the shop has nothing suitable, the avatar wears a neutral base layer, long when the legs would be bare.
+
+The chosen piece appears first, the rest follows a few seconds later.
+
 ## How a 3D try-on is calculated
 
 1. **Body.** Height, weight and tape measurements are turned into the shape numbers of a parametric body. Given
@@ -103,7 +118,8 @@ Neither address contains personal data. The database stores only hashes of the t
 2. **Pattern.** One row of the shop's size chart becomes flat pattern pieces in centimetres. Missing values are filled
    in from typical proportions and listed for the shopper.
 3. **Simulation.** The pieces are sewn around the body and settle under gravity, layer by layer. Edges keep the length
-   of the pattern, so a small size really is tight.
+   of the pattern, so a small size really is tight. Each layer only depends on the ones below it, so finished layers are
+   kept for a while: another jacket size does not calculate the shirt and trousers again, with exactly the same result.
 4. **Result.** A compact 3D file with two extra values per point: how far the fabric is stretched and how far it is from
    the skin. The viewer uses them for the fit map.
 5. **Colour and details** are painted in the browser, so changing the colour needs no new simulation.
@@ -114,8 +130,15 @@ that were tried on before appear at once.
 The **size advice** does not depend on the picture. It compares size chart and body zone by zone, then varies both within
 their uncertainty. "Wins about 6 times out of 10" is the share of those variations in which the same size wins.
 
-Measured on a 4-core cloud machine, one simulation thread: about 2 seconds for one piece (90% under 3.5 s), about
-8 seconds for a complete outfit (longest 9.1 s). The same look on the same body is stored and not calculated again.
+Measured on a 4-core cloud machine with one simulation thread, for 27 first outfits from both demo shops on three bodies:
+
+| | Typical | Longest |
+|---|---|---|
+| The chosen piece alone | 2.2 s | 3.8 s |
+| The whole outfit | 5.1 s | 8.3 s |
+| Another size of the chosen piece in that outfit | 3.5 s | 5.0 s |
+
+The same look on the same body is stored and not calculated again.
 
 ## Try-on providers
 

@@ -63,7 +63,7 @@ E2E_DOMAIN=try.example.com npm run test:e2e
 | Install a new version | `git pull && docker compose up -d --build && docker system prune -f`. The app is away for a few seconds. Try-ons that are being calculated stop and can be repeated. The last part deletes the old version |
 | Read the log | `docker compose logs -f app` |
 | Change a setting | Edit `.env`, then `docker compose up -d` |
-| Faster with several people at once | Set `DRAPE_WORKERS` to the number of cores minus one |
+| Faster with several people at once | Set `DRAPE_WORKERS` to the number of cores minus one. Without it, BODY ID uses two, or one on a server with two cores |
 | Remove the demo shops | Set `BODYID_DEMO=0`, delete the last two blocks in `deploy/Caddyfile`, then `docker compose up -d --force-recreate` |
 
 The containers start again by themselves after a crash or a restart of the server.

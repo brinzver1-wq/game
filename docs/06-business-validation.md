@@ -95,19 +95,19 @@ than the app icon. The form for adding any product by hand works without shop pa
 
 ## Cost per try-on session
 
-Example: one person opens a product, compares three sizes and tries one complete outfit.
+Example: one person opens a product in its first outfit, compares three sizes and tries another outfit.
 
 | Item | Basis | Cost |
 |---|---|---|
-| 3D simulation | About 15 seconds of one processor core (measured), at [about $0.04 per core and hour](https://aws.amazon.com/fargate/pricing/) | $0.0002 |
-| Storage and data transfer | 0.2 to 0.7 MB per result, plus 0.9 MB once per device for the body model (measured) | under $0.001 |
+| 3D simulation | About 20 seconds of one processor core (measured), at [about $0.04 per core and hour](https://aws.amazon.com/fargate/pricing/) | $0.0002 |
+| Storage and data transfer | 0.2 to 0.8 MB per result, plus 0.9 MB once per device for the body model (measured) | under $0.001 |
 | **Session in 3D** | | **under $0.002 in usage** |
 | One AI photo with FASHN | [$0.075 per picture](https://fashn.ai/products/api) | $0.08 |
 | **Session with two AI photos** | | **about $0.15** |
 | Photo body scan, once per person | 3DLOOK is listed at [about $1,000 per month for 500 scans](https://insider.fitt.co/press-release/3dlook-the-leader-in-ai-powered-mobile-body-scanning-launches-fitxpress-the-first-comprehensive-fitness-monitoring-and-predictive-body-modeling-solution/). Bodygram publishes no price | about $2 |
 
 A small server costs the same whether it is used or not. At $20 a month and 1,000 sessions, that is $0.02 per session. One
-simulation thread handles about 240 such sessions per hour.
+simulation thread handles about 180 such sessions per hour.
 
 So 3D can be free for shoppers, AI photos need a limit or a paying shop, and scans need a clear reason. Fixed costs come
 on top: hosting, database, email, app store accounts, and legal advice, which will be the largest at the start.
