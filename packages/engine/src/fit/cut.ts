@@ -40,13 +40,15 @@ export function cutFor(p: FitProduct, row: SizeRow): CutResult {
     return { assumed, cut: { kind: 'skirt', spec: { waist, hip, length: need('length', () => 60), hem: need('hem', () => hip * 1.15), waistband: c.waistband } } };
   }
   const ease = mid(DESIGN_EASE[outer ? 'outer' : 'top'][p.fit]);
-  const chest = need('chest', () => ((range('chest') ?? 96) + ease) / 2);
-  const long = p.category === 't-shirt' ? 22 : 61;
+  // The chest this size is made for. Shoulders and sleeves follow the person, not the width of the garment.
+  const made = range('chest') ?? (g.chest === undefined ? 96 : g.chest * 2 - ease), chest = need('chest', () => (made + ease) / 2);
+  const shoulder = need('shoulder', () => made * { slim: 0.42, regular: 0.445, relaxed: 0.49, oversized: 0.545 }[p.fit]);
+  // The lower a shoulder seam sits, the shorter the sleeve: from the neck to the wrist it is the same way in every cut.
+  const sleeve = need('sleeve', () => (p.category === 't-shirt' ? 22 : 58.5 + made * 0.25 - shoulder / 2));
   const spec: TopSpec = {
     chest,
     length: need('length', () => (p.category === 'dress' ? 100 : p.category === 'coat' ? 98 : 60 + chest * 0.2)),
-    shoulder: need('shoulder', () => chest * { slim: 0.82, regular: 0.84, relaxed: 0.88, oversized: 0.96 }[p.fit]),
-    sleeve: need('sleeve', () => long),
+    shoulder, sleeve,
     waist: g.waist, hem: g.hem, bicep: g.bicep, cuff: g.cuff,
     neck: c.neck ?? { shirt: 'collar', hoodie: 'hood', jacket: 'stand', coat: 'collar' }[p.category as string] as TopSpec['neck'] ?? 'crew',
     neckWidth: c.neckWidth, neckDepth: c.neckDepth, open: c.open ?? outer, ribHem: c.ribHem, ribCuff: c.ribCuff,
