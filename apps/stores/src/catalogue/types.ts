@@ -5,7 +5,7 @@ export interface Item {
   id: string; name: string; category: string; for: 'women' | 'men' | 'all'; price: number; blurb: string; material: string; care: string;
   fit?: string; fabric?: string; stretchPct?: number; construction?: Record<string, unknown>; look?: Record<string, unknown>; colours: Colour[]; sizes: Size[]; styles: string[]; seasons: string[]; formality: number;
   /** Mannequin and size used for the product picture. */
-  shot?: { size?: string; tucked?: boolean };
+  shot?: { size?: string; tucked?: boolean; tall?: number };
 }
 /** Builds a size run from one size and the step between sizes, the way pattern makers grade. */
 export function grade(labels: string[], at: number, base: Record<string, number>, step: Record<string, number>): Size[] {

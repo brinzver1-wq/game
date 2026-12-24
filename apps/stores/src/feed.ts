@@ -4,7 +4,7 @@ import { picture, type Item } from './catalogue/index.ts';
 export const toBodyId = (i: Item, brand: string, site: string) => ({
   id: i.id, name: i.name, brand, category: i.category, description: i.blurb, url: `${site}/p/${i.id}`, price: { amount: i.price, currency: 'EUR' }, images: [site + picture(i.id, i.colours[0].name)],
   colours: i.colours.map((c) => ({ name: c.name, hex: c.hex, image: site + picture(i.id, c.name), ...(c.look && { look: c.look }), ...(c.shoe && { shoe: c.shoe }) })),
-  sizes: i.sizes, ...(i.fit && { fit: i.fit }), ...(i.fabric && { fabric: i.fabric }), ...(i.stretchPct !== undefined && { stretchPct: i.stretchPct }), ...(i.construction && { construction: i.construction }), ...(i.look && { look: i.look }),
+  sizes: i.sizes, department: i.for === 'all' ? 'unisex' : i.for, ...(i.fit && { fit: i.fit }), ...(i.fabric && { fabric: i.fabric }), ...(i.stretchPct !== undefined && { stretchPct: i.stretchPct }), ...(i.construction && { construction: i.construction }), ...(i.look && { look: i.look }),
   styles: i.styles, seasons: i.seasons, formality: i.formality,
 });
 export async function sendCatalogue(o: { app: string; secret: string; brand: string; site: string; items: Item[]; tries?: number }): Promise<string> {

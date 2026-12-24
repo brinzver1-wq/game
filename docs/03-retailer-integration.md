@@ -82,6 +82,7 @@ document.addEventListener('bodyid:return', (event) => {
 | `images` | | Up to 12 https addresses. The app shows them from your server |
 | `price` | | `amount` and `currency` (three letters) |
 | `fit` | | `slim`, `regular`, `relaxed`, `oversized` |
+| `department` | | `women`, `men` or `unisex`. For outfit suggestions |
 | `fabric` | | `jersey`, `heavyJersey`, `rib`, `fleece`, `knit`, `poplin`, `denim`, `twill`, `wool`, `nylon`, `puffer`, `leather`, `satin` |
 | `stretchPct` | | How far the fabric stretches in width, 0 to 40 |
 | `construction` | | For example `{ "neck": "v", "open": true, "elastic": true, "tuckable": true }` |

@@ -13,7 +13,7 @@ export const norrvik: Theme = {
 :root{--ink:#22282a;--soft:#6b7274;--line:#dcdeda;--tile:#edeeeb;--field:#dfe4de}
 body{font:16px/1.55 'Schibsted Grotesk',system-ui,sans-serif;color:var(--ink);background:#fff}
 header{display:flex;align-items:center;gap:28px;padding:20px var(--gut)}header>a:first-child{font-size:24px;font-weight:600;letter-spacing:-.03em;margin-right:auto}
-nav{display:flex;gap:22px}nav a{padding:10px 0;color:var(--soft)}nav a:hover,nav a[aria-current]{color:var(--ink);text-decoration:underline;text-underline-offset:6px}
+nav{display:flex;gap:22px}nav a{flex:none;padding:10px 0;color:var(--soft)}nav a:hover,nav a[aria-current]{color:var(--ink);text-decoration:underline;text-underline-offset:6px}
 .hero{background:var(--field);display:grid;grid-template-columns:1fr 1.15fr;align-items:end;margin-bottom:56px;overflow:hidden}.hero div{padding:clamp(32px,6vw,88px) var(--gut)}.hero h1{font-size:clamp(34px,5vw,60px);line-height:1.03;letter-spacing:-.035em;font-weight:560;margin:0 0 18px;max-width:11ch}.hero p{max-width:38ch;margin:0;color:#48514f}.hero span{display:flex;align-items:end;justify-content:center;padding-top:28px}.hero img{width:46%;height:auto;margin-bottom:-6%}.hero img+img{margin-left:-14%}
 .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:36px 16px;padding:0 var(--gut) 72px}
 .card .pic{display:block;background:var(--tile);margin-bottom:12px}.card img{width:100%;height:auto;display:block;padding:7% 5%;transition:transform .5s cubic-bezier(.2,.7,.2,1)}.card:hover img{transform:scale(1.025)}.row{display:flex;justify-content:space-between;gap:12px}.row b{font-weight:520}.dots{display:flex;gap:6px;margin-top:8px}.dots i{width:12px;height:12px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(0,0,0,.14)}

@@ -14,7 +14,7 @@ export const kiosk: Item[] = [
   {
     id: 'k66-tee-shutter', name: 'Shutter tee', category: 't-shirt', for: 'all', price: 42, fit: 'oversized', fabric: 'heavyJersey', formality: 1.7, styles: ['streetwear', 'oversized', 'casual'], seasons: ALL,
     blurb: 'Heavy tee, dropped shoulder, opening hours on the chest.', material: '100% cotton, 260 g/m²', care: 'Cold wash inside out', construction: { neck: 'crew' },
-    colours: [{ name: 'White', hex: '#efeeea', look: { print: { text: 'KIOSK 66', colour: '#d63a20', size: 7, place: 'centre' } } }, { name: 'Black', hex: '#1b1b1c', look: { print: { text: 'KIOSK 66', colour: '#efeeea', size: 7, place: 'centre' } } }], sizes: tops,
+    colours: [{ name: 'White', hex: '#efeeea', look: { print: { text: 'KIOSK 66', colour: '#d63a20', size: 5.4, place: 'centre' } } }, { name: 'Black', hex: '#1b1b1c', look: { print: { text: 'KIOSK 66', colour: '#efeeea', size: 5.4, place: 'centre' } } }], sizes: tops,
   },
   {
     id: 'k66-bomber-night', name: 'Night bus bomber', category: 'jacket', for: 'all', price: 139, fit: 'relaxed', fabric: 'nylon', formality: 2, styles: ['streetwear', 'casual', 'modern', 'oversized'], seasons: ['autumn', 'spring', 'winter'],

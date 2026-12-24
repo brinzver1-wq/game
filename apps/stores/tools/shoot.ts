@@ -22,7 +22,7 @@ if (!isMainThread) {
   const solver = new BodySolver(parseBodyAsset(readFileSync(path.join(assets, 'body.bin'))));
   parentPort!.on('message', (id: string) => {
     const item = Object.values(CATALOGUE).flat().find((i) => i.id === id)!, p = fitProductOf(item), info = CATEGORY[p.category];
-    const body = solver.mesh(solver.solve(item.for === 'women' ? { block: 'female', heightCm: 173, weightKg: 61 } : { block: 'male', heightCm: 184, weightKg: 78 }).shape);
+    const body = solver.mesh(solver.solve(item.for === 'women' ? { block: 'female', heightCm: item.shot?.tall ?? 173, weightKg: 61 } : { block: 'male', heightCm: item.shot?.tall ?? 184, weightKg: 78 }).shape);
     const row = p.sizes.find((s) => s.label === item.shot?.size) ?? p.sizes[Math.min(2, p.sizes.length - 1)];
     const d = dress(solver.asset, body, info.tryOn === 'drape' ? [{ id, cut: cutFor(p, row).cut, fabric: p.fabric, layer: info.layer }] : [], { shoes: info.tryOn === 'shoes' ? (p.construction?.shoe as ShoeSpec) : null, spacing: 1.45, frames: 130 });
     parentPort!.postMessage({ id, file: encodeDressed(d, {}) });

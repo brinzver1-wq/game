@@ -22,7 +22,7 @@ export const norrvik: Item[] = [
   {
     id: 'nv-trouser-wide', name: 'Wide pleat trouser', category: 'trousers', for: 'women', price: 129, fit: 'relaxed', fabric: 'wool', formality: 3.4, styles: ['minimalist', 'smart-casual', 'elegant', 'modern', 'classic'], seasons: WARM,
     blurb: 'High rise, pressed crease and a full leg that falls straight from the hip.', material: '98% wool, 2% elastane', care: 'Dry clean', look: { details: ['crease', 'slant-pockets', 'back-welts'] },
-    colours: [{ name: 'Stone', hex: '#b7aa92' }, { name: 'Black', hex: '#1d1d1f' }], sizes: grade(['34', '36', '38', '40', '42', '44'], 2, { waist: 37, hip: 51, rise: 31, inseam: 79, thigh: 34, knee: 29, hem: 27 }, LEG), stretchPct: 3,
+    colours: [{ name: 'Stone', hex: '#b7aa92' }, { name: 'Black', hex: '#1d1d1f' }], sizes: grade(['34', '36', '38', '40', '42', '44'], 2, { waist: 37, hip: 51, rise: 31, inseam: 79, thigh: 34, knee: 29, hem: 27 }, LEG), stretchPct: 3, shot: { tall: 186 },
   },
   {
     id: 'nv-chino-taper', name: 'Tapered chino', category: 'trousers', for: 'men', price: 89, fit: 'regular', fabric: 'twill', formality: 2.8, styles: ['minimalist', 'smart-casual', 'casual', 'classic'], seasons: ALL,
