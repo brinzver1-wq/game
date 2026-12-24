@@ -34,6 +34,10 @@ describe('stylist', () => {
     expect(bottoms(small)).toEqual([]);
     expect(new Set(bottoms(small.map((i) => (i.id === 'black-jeans' ? { ...i, owned: true } : i))))).toEqual(new Set(['black-jeans']));
   });
+  it('prefers what someone owns, as long as it goes with the piece', () => {
+    const wear = (...more: StyleItem[]) => suggestOutfits({ anchor, pool: [...pool, ...more], season: 'summer', count: 1 })[0].picks.map((q) => q.item.id), chinos = item('navy-chinos', 'trousers', '#262e40', ['smart-casual'], 2.8), loud = item('lime-shorts', 'shorts', '#7dff2a', ['sport'], 1);
+    expect(wear(chinos)).toContain('stone-trousers'); expect(wear({ ...chinos, owned: true })).toContain('navy-chinos'); expect(wear({ ...loud, owned: true })).toContain('stone-trousers');
+  });
   it('stays in the department someone shops in, and follows the chosen piece where the shop has nothing else', () => {
     const split = pool.map((i): StyleItem => ({ ...i, department: i.id === 'black-jeans' ? 'women' : i.category === 'trousers' ? 'men' : 'unisex' })), bottoms = (p: StyleItem[], a = anchor) => new Set(suggestOutfits({ anchor: a, pool: p, wears: 'women', season: 'summer' }).flatMap((o) => o.picks).filter((p) => p.slot === 'bottom').map((p) => p.item.id));
     expect(bottoms(split)).toEqual(new Set(['black-jeans']));

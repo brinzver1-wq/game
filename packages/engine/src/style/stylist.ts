@@ -84,7 +84,7 @@ function single(i: StyleItem, r: StyleRequest, season: Season): number {
   const want = r.occasion ? TARGET_FORMALITY[r.occasion] : r.preset ? PRESET_FORMALITY[r.preset] : undefined;
   if (want !== undefined) s -= Math.abs(i.formality - want) * 0.3;
   if (r.preset === 'minimalist' && !isNeutral(toLch(i.colour))) s -= 0.4;
-  if (i.owned) s += 0.15;
+  if (i.owned) s += 0.7; // nobody has to buy trousers they already have
   return s;
 }
 function pair(a: StyleItem, b: StyleItem): number {
