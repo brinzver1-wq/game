@@ -44,6 +44,11 @@ describe('stylist', () => {
     expect(bottoms(split.filter((i) => i.id !== 'black-jeans'), { ...anchor, department: 'men' }).size).toBeGreaterThan(0);
     expect(bottoms(split.filter((i) => i.id !== 'black-jeans'), { ...anchor, department: 'women' }).size).toBe(0);
   });
+  it('matches new pieces to those already worn', () => {
+    const tee = item('grey-tee', 't-shirt', '#9a9a98', ['casual'], 2.4), shoes = [item('white-runners', 'shoes', '#f2f2f0', ['sport'], 1.2), item('black-loafers', 'shoes', '#1b1b1d', ['elegant'], 3.8)];
+    const pick = (...wearing: StyleItem[]) => suggestOutfits({ anchor: tee, pool: shoes, slots: ['shoes'], count: 1, wearing })[0].picks.map((p) => p.item.id);
+    expect(pick(item('black-shorts', 'shorts', '#1c1c1e', ['sport'], 1))).toEqual(['white-runners']); expect(pick(item('black-trousers', 'trousers', '#1c1c1e', ['elegant'], 4))).toEqual(['black-loafers']);
+  });
   it('returns nothing rather than inventing products when the catalogue is empty', () => { expect(suggestOutfits({ anchor, pool: [] })).toEqual([]); });
   it('rates neutrals above clashing brights', () => {
     expect(harmony('#1f2a3d', '#f4f4f0').score).toBeGreaterThan(harmony('#d4352b', '#3fae49').score);

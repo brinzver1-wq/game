@@ -102,8 +102,9 @@ document.addEventListener('bodyid:return', (event) => {
 ### What shoppers see next to your product
 
 A try-on opens as a complete outfit. The other pieces come from **your own catalogue** and from the shopper's wardrobe, in a
-size that fits them. Other shops only appear when the shopper switches that on. Better data gives better outfits: send
-`department`, `styles`, `formality` and `seasons`, and at least one top, one pair of trousers or a skirt, and shoes.
+size that fits them. If you have nothing in their size for a part of the body, another connected shop fills that gap, marked
+with its name. Beyond that, other shops only appear when the shopper switches them on. Better data gives better outfits:
+send `department`, `styles`, `formality` and `seasons`, and at least one top, one pair of trousers or a skirt, and shoes.
 
 ## Size charts
 

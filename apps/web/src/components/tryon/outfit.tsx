@@ -35,7 +35,7 @@ export function PieceControls({ item, canTuck, onChange, onZone }: { item: ItemV
   </div>;
 }
 
-export function Outfit({ items, open, setOpen, onChange, onRemove, onPick, disabled }: { items: ItemView[]; open: string | null; setOpen: (id: string | null) => void; onChange: (id: string, c: Change) => void; onRemove: (id: string) => void; onPick: (slot: Slot) => void; disabled?: boolean }) {
+export function Outfit({ items, shop, open, setOpen, onChange, onRemove, onPick, disabled }: { items: ItemView[]; /** The shop someone came from. Pieces from elsewhere say so. */ shop?: string; open: string | null; setOpen: (id: string | null) => void; onChange: (id: string, c: Change) => void; onRemove: (id: string) => void; onPick: (slot: Slot) => void; disabled?: boolean }) {
   const hasDress = items.some((i) => i.product.slot === 'dress'), hasBottom = items.some((i) => i.product.slot === 'bottom');
   const missing = ORDER.filter((s) => (s === 'accessory' || !items.some((i) => i.product.slot === s)) && s !== 'dress' && !(hasDress && (s === 'top' || s === 'bottom')));
   return <div className="outfit" aria-busy={disabled || undefined}>
@@ -43,7 +43,7 @@ export function Outfit({ items, open, setOpen, onChange, onRemove, onPick, disab
       const main = i.source === 'selected', on = open === i.productId, w = i.size ? sizeWord(i.report, i.size) : null;
       return <li key={i.productId} className={on ? 'open' : ''}>
         <button type="button" className="piece" aria-expanded={main ? undefined : on} onClick={() => (main ? document.getElementById('main-piece')?.scrollIntoView({ block: 'center', behavior: 'smooth' }) : setOpen(on ? null : i.productId))}>
-          <Thumb src={pictureOf(i)} hex={colourOf(i).hex} size={52} /><span className="stack" style={{ '--gap': '3px' }}><b>{i.product.name}</b><span className="small muted">{[i.colour, i.size && `size ${i.size}`, w?.text && !w.best ? w.text.toLowerCase() : null].filter(Boolean).join(', ')}</span><span><span className={`tag ${SOURCE[i.source].tag}`}>{SOURCE[i.source].label}</span></span></span>{!main && <Icon name="down" size={20} />}
+          <Thumb src={pictureOf(i)} hex={colourOf(i).hex} size={52} /><span className="stack" style={{ '--gap': '3px' }}><b>{i.product.name}</b><span className="small muted">{[i.colour, i.size && `size ${i.size}`, w?.text && !w.best ? w.text.toLowerCase() : null].filter(Boolean).join(', ')}</span><span className="small muted"><span className={`tag ${SOURCE[i.source].tag}`}>{SOURCE[i.source].label}</span>{shop && i.source === 'suggested' && i.product.store && i.product.store.id !== shop && ` from ${i.product.store.name}`}</span></span>{!main && <Icon name="down" size={20} />}
         </button>
         {on && !main && <div className="piece-body"><PieceControls item={i} canTuck={i.product.slot === 'top' && i.product.tuckable && hasBottom} onChange={(c) => onChange(i.productId, c)} />
           <div className="row wrap" style={{ '--gap': '8px' }}><Button kind="line" small icon="swap" onClick={() => onPick(i.product.slot)}>Swap</Button><Button kind="line" small icon="close" onClick={() => onRemove(i.productId)}>Remove</Button>{i.product.url && <a className="btn quiet sm" href={i.product.url} target="_blank" rel="noopener noreferrer"><Icon name="out" size={18} />{i.product.store ? `See at ${i.product.store.name}` : 'Product page'}</a>}{i.product.price && <span className="push strong num">{money(i.product.price)}</span>}</div></div>}

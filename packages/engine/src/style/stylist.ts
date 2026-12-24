@@ -43,6 +43,8 @@ export interface StyleRequest {
   seen?: string[][];
   /** Slots to fill. Default depends on the anchor and the season. */
   slots?: Slot[];
+  /** Pieces the outfit already has besides the anchor. New ones are matched to them. */
+  wearing?: StyleItem[];
 }
 export interface Pick { slot: Slot; item: StyleItem; reason: string }
 export interface Outfit { picks: Pick[]; score: number; summary: string }
@@ -127,7 +129,7 @@ export function suggestOutfits(r: StyleRequest): Outfit[] {
     const next: Beam[] = [];
     for (const b of beams) for (const item of options) {
       let s = b.score + single(item, r, season) + pair(r.anchor, item) * 1.4;
-      for (const o of b.items) s += pair(o.item, item) * 0.7;
+      for (const o of [...(r.wearing ?? []), ...b.items.map((i) => i.item)]) s += pair(o, item) * 0.7;
       next.push({ items: [...b.items, { slot, item }], score: s });
     }
     beams = next.sort((a, b) => b.score - a.score || key(a).localeCompare(key(b))).slice(0, 60);

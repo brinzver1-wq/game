@@ -1,7 +1,7 @@
 /** Outfit suggestions. Only ever picks products that exist in a connected catalogue or in the shopper's own wardrobe. */
 import 'server-only';
-import { basicsFor, CATEGORY, currentSeason, misfit, OCCASIONS, SEASONS, STYLES, suggestOutfits, type StyleItem } from '@bodyid/engine';
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { basicsFor, CATEGORY, currentSeason, misfit, OCCASIONS, SEASONS, STYLES, suggestOutfits, type Slot, type StyleItem } from '@bodyid/engine';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { id } from '../crypto.ts';
 import { db, t } from '../db/client.ts';
@@ -22,11 +22,11 @@ export const stylingInput = z.object({
 });
 const styleItem = (p: ProductRow, c: ProductColour, owned: boolean, off: number): StyleItem => ({ id: `${p.id}|${c.name}`, name: p.name, category: p.category, colour: c.hex, colourName: c.name, styles: p.styles, seasons: p.seasons, formality: p.formality, fit: p.fit, department: p.department, misfit: off, owned });
 
-/** What can be combined with a piece: clothes someone owns, and products of one shop or of all shops. */
+/** What can be combined with a piece: clothes someone owns, and products of one shop or of all shops. Demo shops only go with demo shops. */
 async function rangeFor(userId: string, p: ProductRow, colour: string, shop: string | null, body: BodyProfile) {
   const d = await db(), me = await d.query.user.findFirst({ where: eq(t.user.id, userId), columns: { stylePrefs: true } });
   const mine = await d.select({ w: t.wardrobeItem, p: t.product }).from(t.wardrobeItem).innerJoin(t.product, eq(t.product.id, t.wardrobeItem.productId)).where(eq(t.wardrobeItem.userId, userId));
-  const shops = await d.select().from(t.product).where(and(eq(t.product.active, true), isNull(t.product.ownerId), openShop(userId, t.product.retailerId), ...(shop ? [eq(t.product.retailerId, shop)] : [])));
+  const shops = await d.select().from(t.product).where(and(eq(t.product.active, true), isNull(t.product.ownerId), openShop(userId, t.product.retailerId), shop ? eq(t.product.retailerId, shop) : p.retailerId ? sql`${t.product.retailerId} in (select r.id from retailer r where r.demo = (select a.demo from retailer a where a.id = ${p.retailerId}))` : undefined));
   const sizes = new Map(mine.map((m) => [`${m.p.id}|${m.w.colour}`, m.w.size])), rows = new Map([...shops, ...mine.map((m) => m.p)].map((r) => [r.id, r]));
   const sold = shops.flatMap((r) => { const off = misfit(fitProduct(r), { measurements: body.measurements }, body.fitPreference); return r.colours.map((c) => styleItem(r, c, false, off)); }).filter((i) => !sizes.has(i.id));
   const pool = [...mine.map((m) => styleItem(m.p, colourOf(m.p, m.w.colour), true, 0)), ...sold].filter((i) => i.id.split('|')[0] !== p.id);
@@ -38,10 +38,16 @@ async function rangeFor(userId: string, p: ProductRow, colour: string, shop: str
 }
 
 /** The rest of the outfit that people see right away with a new piece. Pieces for it come from the same shop and from their own wardrobe.
+ *  Only where that shop has nothing in their size, another connected shop fills in.
  *  Tops that may be tucked in are, because the waistband belongs to the trousers or skirt someone came to look at. */
 export async function completeLook(userId: string, p: ProductRow, main: LookItem, body: BodyProfile): Promise<LookItem[]> {
-  const { ask, wear, rowOf } = await rangeFor(userId, p, main.colour, p.retailerId, body), [look] = suggestOutfits({ ...ask, season: currentSeason(), slots: basicsFor(p.category), count: 1 });
-  return look?.picks.map((q) => { const i = wear(q.item); return CATEGORY[p.category].slot === 'bottom' && q.slot === 'top' && canTuck(rowOf(i)) ? { ...i, tucked: true } : i; }) ?? [];
+  const slots = basicsFor(p.category), look = new Map<Slot, LookItem>(), wearing: StyleItem[] = [];
+  for (const shop of new Set([p.retailerId, null])) {
+    const left = slots.filter((s) => !look.has(s)); if (!left.length) break;
+    const { ask, wear, rowOf } = await rangeFor(userId, p, main.colour, shop, body), [found] = suggestOutfits({ ...ask, season: currentSeason(), slots: left, wearing, count: 1 });
+    for (const q of found?.picks ?? []) { const i = wear(q.item); wearing.push(q.item); look.set(q.slot, CATEGORY[p.category].slot === 'bottom' && q.slot === 'top' && canTuck(rowOf(i)) ? { ...i, tucked: true } : i); }
+  }
+  return slots.flatMap((s) => look.get(s) ?? []);
 }
 
 export async function recommend(userId: string, s: Session, o: z.infer<typeof stylingInput>) {

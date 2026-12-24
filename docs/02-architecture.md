@@ -103,11 +103,13 @@ trousers, trousers and shoes to a shirt, a shirt under a jacket. No jacket is pu
 
 - The additions come from the same shop and from the person's own wardrobe, in a size that fits them. A product whose best
   size is far off is never suggested.
+- Where the shop has nothing in their size, another connected shop fills in, and the piece says which one. Demo shops never
+  appear next to the products of a real shop.
 - With a `department`, women's clothes are combined for people who shop women's clothes, and the same for men. A shop that
   has nothing there for them is asked for the department of the chosen piece.
 - The chosen piece stays exactly as it was picked and is marked "You picked this". Everything else is marked "Suggested" or
   "From your wardrobe" and can be swapped or removed. **Full outfit** switches the additions off and on.
-- If the shop has nothing suitable, the avatar wears a neutral base layer, long when the legs would be bare.
+- If no shop has anything suitable, the avatar wears a neutral base layer, long when the legs would be bare.
 
 The chosen piece appears first, the rest follows a few seconds later.
 

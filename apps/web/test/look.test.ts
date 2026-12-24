@@ -1,6 +1,8 @@
 /** What someone sees first: the chosen piece as part of a complete outfit, never on a half-dressed body. */
 import { beforeAll, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
 import { readGlb } from '@bodyid/engine';
+import { db, t } from '../src/server/db/client.ts';
 import { seedDemoStores } from '../src/server/demo.ts';
 import { BODY, Browser, HOODIE, JEANS, NORRVIK, retailer, SECRET, SHOES, TEE, waitForJob } from './helpers.ts';
 
@@ -31,8 +33,13 @@ describe('the first look', () => {
     const s = await open('Straight jean'), top = s.items.find((i) => ['Everyday tee', 'Poplin shirt'].includes(i.product.name))!;
     expect(s.items[0].source).toBe('selected'); expect(top).toMatchObject({ source: 'suggested', tucked: true }); expect(names(s)).toHaveLength(3);
   });
-  it('shows only the chosen piece when the shop has nothing that goes with it', async () => {
-    expect(names(await open('Corner hoodie'))).toEqual(['Corner hoodie']);
+  it('asks another connected shop only for what this one does not have', async () => {
+    const s = await open('Corner hoodie'), from = Object.fromEntries(s.items.map((i) => [i.product.name, i.product.store!.name])); expect(from['Corner hoodie']).toBe('Kiosk 66');
+    expect(names(s, 'suggested')).toEqual(['Court shoe', 'Straight jean']); expect(from['Straight jean']).toBe('Norrvik'); expect(s.items.map((i) => i.product.name)).toEqual(['Corner hoodie', 'Straight jean', 'Court shoe']);
+  });
+  it('never mixes demo products into the range of a real shop', async () => {
+    const d = await db(), real = (yes: boolean) => d.update(t.retailer).set({ demo: !yes }).where(eq(t.retailer.slug, 'kiosk'));
+    await real(true); try { expect(names(await open('Corner hoodie'))).toEqual(['Corner hoodie']); } finally { await real(false); }
   });
   it('uses clothes someone already has, in the size they have them', async () => {
     const w = await me.app('POST', '/wardrobe', { productId: idOf.get('Straight jean'), colour: 'Mid blue', size: '40' }); expect(w.status).toBe(201);
