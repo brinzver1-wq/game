@@ -98,7 +98,7 @@ permanent disk (mounted at `/data`) or S3-compatible storage. Set `APP_URL`, `DA
 
 ## What was tested
 
-The complete setup above ran in a test environment: all 40 browser steps over https, an update, removing the demo shops, a
+The complete setup above ran in a test environment: all 42 browser steps over https, an update, removing the demo shops, a
 backup, and restoring it on an empty server. **Not tested:** a rented server, and the public certificate, because the test
 used a private one.
 

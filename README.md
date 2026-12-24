@@ -42,7 +42,7 @@ On your phone: `npm run dev:phone` prints an address for the same Wi-Fi. For the
 | Avatar from height, weight and tape measurements | Real |
 | 3D try-on from the shop's size chart, size advice, fit map | Real calculation, always shown as an estimate. **Not yet checked with real people** |
 | Two pieces, shops or sizes side by side on the same body | Real |
-| Outfit ideas | Real products from connected shops, chosen by rules |
+| Complete outfit around every piece, more outfit ideas | Real products from connected shops, chosen by rules |
 | Shop integration, console, one-time links | Real. The two shops are fictional |
 | Photo try-on | **Demo** with a watermark, until you connect FASHN |
 | Body scan from two photos | **Demo** walk-through, until you connect Bodygram |
