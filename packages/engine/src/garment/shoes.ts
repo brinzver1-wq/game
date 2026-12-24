@@ -24,6 +24,7 @@ const DEFAULTS: Record<ShoeSpec['style'], { sole: number; shaft: number; room: n
   sneaker: { sole: 2.6, shaft: 8.4, room: 0.75 }, runner: { sole: 3.4, shaft: 7.8, room: 0.8 }, boot: { sole: 2.8, shaft: 15.5, room: 0.8 }, loafer: { sole: 1.8, shaft: 6, room: 0.5 },
 };
 const AROUND = 56;
+const lerpAt = (at: (lv: number, j: number, k: number) => V3, lv: number, j: number, k: number): V3 => { const i = Math.floor(j), f = j - i, a = at(lv, i, k), b = at(lv, i + 1, k); return [lerp(a[0], b[0], f), lerp(a[1], b[1], f), lerp(a[2], b[2], f)]; };
 
 export function buildShoes(b: BodyMesh, spec: ShoeSpec): ShoeMesh {
   const d = DEFAULTS[spec.style], sole = spec.sole ?? d.sole, shaft = spec.shaft ?? d.shaft, room = d.room;
@@ -66,7 +67,9 @@ export function buildShoes(b: BodyMesh, spec: ShoeSpec): ShoeMesh {
     };
     return [...half(0, toe), ...half(toe, 160)];
   };
-  const base = outline(1.1, room)!, toeS = Math.max(...base.map((p) => p[0])), heelS = Math.min(...base.map((p) => p[0]));
+  /** Rounds off the corners of the foot outline, so the sole gets the smooth curve of a shoe last. */
+  const rounded = (r: V2[], times = 10): V2[] => { let o = r; for (let q = 0; q < times; q++) o = o.map((p, j): V2 => { const a = o[(j + AROUND - 1) % AROUND], c = o[(j + 1) % AROUND]; return [p[0] * 0.5 + (a[0] + c[0]) * 0.25, p[1] * 0.5 + (a[1] + c[1]) * 0.25]; }); return o; };
+  const base = rounded(outline(1.1, room + 0.18)!), toeS = Math.max(...base.map((p) => p[0])), heelS = Math.min(...base.map((p) => p[0]));
   const spring = (s: number) => 1.1 * smoothstep(0.66, 1.08, (s - heelS) / (toeS - heelS)) ** 1.6;
   const rows: { ring: V2[]; y: (s: number) => number }[] = [];
   const N = spec.style === 'boot' ? 26 : 20;
@@ -74,7 +77,7 @@ export function buildShoes(b: BodyMesh, spec: ShoeSpec): ShoeMesh {
     const y = lerp(0.3, shaft, i / N), ring = outline(Math.max(0.9, y), room * (y > 6 ? lerp(1, 1.15, smoothstep(6, 12, y)) : 1));
     if (!ring) break;
     const k = tiltAt(y), lift = room * smoothstep(0.4, 2.4, y);
-    rows.push({ ring, y: (s) => y + lift + k * s });
+    rows.push({ ring: i < 4 ? rounded(ring, 10 - i * 2) : ring, y: (s) => y + lift + k * s });
   }
   let grid: V3[][] = rows.map((r) => r.ring.map(([s, w]): V3 => [s, r.y(s), w]));
   // Relax the shell so that toes and tendons do not print through.
@@ -101,9 +104,13 @@ export function buildShoes(b: BodyMesh, spec: ShoeSpec): ShoeMesh {
   part('sole', () => {
     const out = (k: number, y: number): V3[] => base.map(([s, w], j) => { const a = base[(j + AROUND - 1) % AROUND], c = base[(j + 1) % AROUND], tx = c[0] - a[0], tw = c[1] - a[1], l = Math.hypot(tx, tw) || 1; return [s + (tw / l) * k, y, w - (tx / l) * k]; });
     const sg = (() => { const o = out(1, 0), i = out(0, 0); return Math.max(...o.map((p) => p[0])) > Math.max(...i.map((p) => p[0])) ? 1 : -1; })();
-    const runner = spec.style === 'runner', wall = spec.style === 'loafer' ? 0.4 : 1.3;
-    const prof: [number, number][] = [[-0.1, wall + 0.1], [0.28, wall], [0.42, wall - 0.35], [runner ? 0.95 : 0.5, -sole * 0.35], [runner ? 0.8 : 0.5, -sole * 0.75], [0.25, -sole]];
-    const rings = prof.map(([k, y]) => ringIds(out(k * sg, y)));
+    const runner = spec.style === 'runner', heeled = spec.style === 'loafer' || spec.style === 'boot';
+    // Dress shoes have a thin welt and a separate heel, sneakers a cup that wraps the foot.
+    const prof: [number, number][] = spec.style === 'loafer' ? [[-0.1, 0.3], [0.34, 0.25], [0.4, 0.05], [0.4, -0.3], [0.3, -sole * 0.6], [0.2, -sole]]
+      : heeled ? [[-0.1, 0.9], [0.5, 0.8], [0.6, 0.5], [0.6, -0.4], [0.45, -sole * 0.7], [0.35, -sole]]
+      : [[-0.1, 1.4], [0.28, 1.3], [0.42, 0.95], [runner ? 0.95 : 0.5, -sole * 0.35], [runner ? 0.8 : 0.5, -sole * 0.75], [0.25, -sole]];
+    const length = toeS - heelS, arch = (s: number, y: number) => { const t = (s - heelS) / length; return heeled && y < -0.35 ? Math.min(0, y + 0.55) * -(smoothstep(0.29, 0.33, t) * (1 - 0.55 * smoothstep(0.5, 0.66, t))) : 0; };
+    const rings = prof.map(([k, y]) => ringIds(out(k * sg, y).map(([s, q, w]): V3 => [s, q + arch(s, y), w])));
     for (let i = 1; i < rings.length; i++) band(rings[i], rings[i - 1]);
     const mid = base.reduce((m, p) => [m[0] + p[0] / AROUND, m[1] + p[1] / AROUND] as V2, [0, 0] as V2), c = put([mid[0], -sole, mid[1]]), last = rings[rings.length - 1];
     for (let j = 0; j < AROUND; j++) tris.push(c, last[j], last[(j + 1) % AROUND]);
@@ -117,6 +124,19 @@ export function buildShoes(b: BodyMesh, spec: ShoeSpec): ShoeMesh {
       const tube = line.map((p) => [0, 1, 2, 3, 4].map((m) => { const th = (m / 5) * Math.PI * 2; return put([p[0] + Math.cos(th) * 0.3, p[1] + Math.sin(th) * 0.17, p[2]]); }));
       for (let i2 = 1; i2 < tube.length; i2++) for (let m = 0; m < 5; m++) { const a = tube[i2 - 1], c = tube[i2], k = (m + 1) % 5; tris.push(a[m], a[k], c[m], a[k], c[k], c[m]); }
     }
+  });
+  if (spec.style === 'loafer') part('accent', () => {
+    const ridge = AROUND / 2, last = grid.length - 1, at = (lv: number, j: number, k: number): V3 => {
+      const i = Math.min(last - 1, Math.floor(lv)), f = lv - i, q = (jj: number, a: number) => lerp(grid[i][(jj + AROUND) % AROUND][a], grid[i + 1][(jj + AROUND) % AROUND][a], f), p: V3 = [q(j, 0), q(j, 1), q(j, 2)];
+      const u: V3 = [q(j + 1, 0) - q(j - 1, 0), q(j + 1, 1) - q(j - 1, 1), q(j + 1, 2) - q(j - 1, 2)], up = grid[i + 1][(j + AROUND) % AROUND], lo = grid[i][(j + AROUND) % AROUND], v: V3 = [up[0] - lo[0], up[1] - lo[1], up[2] - lo[2]];
+      const n: V3 = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], l = Math.hypot(...n) || 1, s = n[1] * 2 + (p[0] - (heelS + toeS) / 2) * n[0] + p[2] * n[2] > 0 ? 1 : -1; return [p[0] + (n[0] / l) * k * s, p[1] + (n[1] / l) * k * s, p[2] + (n[2] / l) * k * s];
+    };
+    // Raised seam around the top of the toe.
+    const seam: V3[] = []; for (let j = ridge - 15; j <= ridge + 15; j += 0.5) seam.push(lerpAt(at, last * (0.42 + 0.0007 * (j - ridge) ** 2), j, 0.05));
+    let prev: number[] | null = null; for (const p of seam) { const r = [0, 1, 2, 3, 4, 5].map((m) => { const th = (m / 6) * Math.PI * 2; return put([p[0] + Math.cos(th) * 0.13, p[1] + Math.sin(th) * 0.16, p[2] + Math.sin(th) * 0.05]); }); if (prev) for (let m = 0; m < 6; m++) { const k = (m + 1) % 6; tris.push(prev[m], prev[k], r[m], prev[k], r[k], r[m]); } prev = r; }
+    // The strap across the instep, with the slot that gives the penny loafer its name.
+    const a0 = last * 0.66, a1 = last * 0.9, cols: number[][] = []; for (let j = ridge - 13; j <= ridge + 13; j++) { const mid = Math.abs(j - ridge), k = 0.2; cols.push([[a0, 0], [a0 + 0.2, k], [lerp(a0, a1, 0.38), k + 0.04], [lerp(a0, a1, 0.5), mid < 3 ? 0.02 : k + 0.05], [lerp(a0, a1, 0.62), k + 0.04], [a1 - 0.2, k], [a1, 0]].map(([lv, o]) => put(at(lv, j, o)))); }
+    for (let c = 1; c < cols.length; c++) for (let m = 1; m < 7; m++) { const p = cols[c - 1], q = cols[c]; tris.push(p[m - 1], q[m - 1], p[m], q[m - 1], q[m], p[m]); }
   });
   // Mirror to the right foot.
   const n = pos.length / 3, all = new Float32Array(n * 6); all.set(pos);

@@ -6,6 +6,8 @@ import type { GarmentLook, PanelInfo } from '@bodyid/engine';
 
 type P2 = [number, number];
 interface Placed { info: PanelInfo; x0: number; y0: number; w: number; h: number; ox: number; oy: number }
+/** Distance between two quilting seams in cm. */
+export const QUILT = 8.5;
 export interface Atlas { colour: HTMLCanvasElement; bump: HTMLCanvasElement; map: (panel: number, x: number, y: number) => P2 }
 
 const outline = (p: PanelInfo): P2[] => p.edges.flatMap((e) => e.pts.slice(0, -1) as P2[]);
@@ -66,7 +68,7 @@ export function paintAtlas(panels: PanelInfo[], look: GarmentLook, size: number,
       c.globalAlpha = 1;
     }
     if (rib || look.surface === 'ribbed') { const step = rib ? 0.42 : 0.6; for (let x = it.x0 - pad; x < x1 + pad; x += step) { c.globalAlpha = 0.16; c.fillStyle = '#000'; c.fillRect(x, it.y0 - pad, step * 0.4, it.h + 2 * pad); c.globalAlpha = 1; b.globalAlpha = 0.5; b.fillStyle = '#000'; b.fillRect(x, it.y0 - pad, step * 0.42, it.h + 2 * pad); b.globalAlpha = 1; } }
-    if (D.has('quilted') && !rib && !/leaf|stand/.test(nm)) for (let y = Math.ceil(it.y0 / 8.5) * 8.5; y < y1; y += 8.5) { const L: P2[] = [[it.x0 - 1, y], [x1 + 1, y]]; const gr = b.createLinearGradient(0, y - 4.25, 0, y + 4.25); gr.addColorStop(0, 'rgba(255,255,255,.55)'); gr.addColorStop(0.46, 'rgba(60,60,60,.65)'); gr.addColorStop(0.54, 'rgba(60,60,60,.65)'); gr.addColorStop(1, 'rgba(255,255,255,.55)'); b.fillStyle = gr; b.fillRect(it.x0 - 1, y - 4.25, it.w + 2, 8.5); stroke(L, 1.6, '#000', 0.07); stitch(L); }
+    if (D.has('quilted') && !rib && !/leaf|stand/.test(nm)) for (let y = Math.ceil(it.y0 / QUILT) * QUILT; y < y1; y += QUILT) { const L: P2[] = [[it.x0 - 1, y], [x1 + 1, y]]; stroke(L, 0.5, '#000', 0.16); const g = b.createLinearGradient(0, y - 1.6, 0, y + 1.6); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.5, 'rgba(0,0,0,.75)'); g.addColorStop(1, 'rgba(0,0,0,0)'); b.fillStyle = g; b.fillRect(it.x0 - 1, y - 1.6, it.w + 2, 3.2); }
     // ---- denim and garment-dye shading: lighter where cloth is worn, darker along seams
     if (D.has('jeans') && /^(front|back)[LR]$/.test(nm)) {
       const cx = it.x0 + it.w * 0.5, sp = (x: number, y: number, rx: number, ry: number, a: number) => { c.save(); c.translate(x, y); c.scale(rx, ry); const g = c.createRadialGradient(0, 0, 0, 0, 0, 1); g.addColorStop(0, `rgba(226,234,242,${a})`); g.addColorStop(1, 'rgba(226,234,242,0)'); c.fillStyle = g; c.fillRect(-1, -1, 2, 2); c.restore(); };

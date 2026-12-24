@@ -1,0 +1,33 @@
+import { picture, slug, type Item } from '../catalogue/index.ts';
+import { html } from '../html.ts';
+import { GROUPS, NOTICE, price, type Theme } from '../theme.ts';
+
+const FIELDS = ['#f4b8a8', '#b9cfe8', '#efe3a6', '#c9d8b6', '#e3e1da', '#d9c3e0'];
+const field = (i: Item) => FIELDS[[...i.id].reduce((s, c) => (s * 31 + c.charCodeAt(0)) >>> 0, 7) % FIELDS.length];
+const card = (i: Item) => html`<a class="card" href="/p/${i.id}" style="--f:${field(i)}"><img src="${picture(i.id, i.colours[0].name)}" alt="${i.name} in ${i.colours[0].name}" width="450" height="562" loading="lazy"><b>${price(i.price)}</b><span>${i.name}</span></a>`;
+const range = (s: Item['sizes'][number]) => Object.entries(s.body ?? {}).map(([k, [a, b]]) => `${k} ${a} to ${b} cm`).join(', ');
+
+export const kiosk: Theme = {
+  name: 'Kiosk 66', brand: 'Kiosk 66',
+  fonts: [{ family: 'Anton', file: '@fontsource/anton/files/anton-latin-400-normal.woff2', weight: '400' }, { family: 'Work Sans', file: '@fontsource-variable/work-sans/files/work-sans-latin-wght-normal.woff2', weight: '300 900' }],
+  css: /* css */ `
+:root{--ink:#17130f;--red:#e4401f;--paper:#f6f3ec}
+body{font:16px/1.5 'Work Sans',system-ui,sans-serif;color:var(--ink);background:var(--paper)}
+h1,h2,.big{font-family:Anton,Impact,sans-serif;font-weight:400;line-height:.98;letter-spacing:.002em}
+header{background:var(--red);color:#fff;padding:14px var(--gut) 16px;display:flex;align-items:end;gap:24px;flex-wrap:wrap}header .big{font-size:clamp(40px,7vw,84px);margin-right:auto}header a{font-weight:600}nav{display:flex;gap:0;background:var(--ink);padding:0 var(--gut);overflow-x:auto}nav a{color:#fff;padding:13px 22px 13px 0;white-space:nowrap;font-weight:560}nav a:hover,nav a[aria-current]{color:#ffd9cd;text-decoration:underline;text-underline-offset:5px}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;padding:10px var(--gut) 56px}.card{background:var(--f);position:relative;padding:14px 14px 16px;display:flex;flex-direction:column}.card img{width:100%;height:auto;transition:transform .18s}.card:hover img{transform:translateY(-6px) rotate(-1.2deg)}.card b{position:absolute;top:14px;right:14px;background:var(--ink);color:#fff;font:400 21px/1 Anton,sans-serif;padding:8px 10px;transform:rotate(5deg)}.card span{font-weight:650;margin-top:8px}.grid .card:nth-child(1){grid-column:span 2;grid-row:span 2}.grid .card:nth-child(1) span{font:400 clamp(28px,4vw,54px)/1 Anton,sans-serif}.grid .card:nth-child(1) b{font-size:34px}
+.grid.even .card:nth-child(1){grid-column:auto;grid-row:auto}.grid.even .card:nth-child(1) span{font:650 16px/1.5 'Work Sans',sans-serif}.grid.even .card:nth-child(1) b{font-size:21px}
+h2{font-size:clamp(30px,4vw,48px);margin:0;padding:36px var(--gut) 12px}
+.pdp{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);background:var(--f)}.pdp .pic{display:grid;place-items:center;padding:24px}.pdp .pic img{width:min(100%,600px);height:auto}.pdp form{background:var(--paper);padding:clamp(24px,4vw,60px) var(--gut) 48px clamp(20px,4vw,60px)}.pdp h1{font-size:clamp(44px,6vw,86px);margin:0 0 14px}.pdp .price{font:400 34px/1 Anton,sans-serif;color:var(--red);margin:0 0 16px}
+fieldset{border:0;padding:0;margin:22px 0 0}legend{font-weight:650;padding:0;margin-bottom:8px}.opts{display:flex;flex-wrap:wrap;gap:6px}.opts label{position:relative;cursor:pointer}.opts input{position:absolute;inset:0;opacity:0;margin:0}.opts span{display:grid;place-items:center;min-width:56px;height:48px;padding:0 14px;background:#fff;font-weight:650}.opts input:checked+span{background:var(--ink);color:#fff}.opts input:focus-visible+span{outline:3px solid var(--red);outline-offset:2px}.opts .sw i{width:20px;height:20px;border-radius:50%;display:inline-block;margin-right:8px;vertical-align:-5px;box-shadow:0 0 0 1px rgba(0,0,0,.2)}.opts .sw{display:block;line-height:48px}
+.buy{display:grid;gap:8px;margin:26px 0;max-width:460px}.buy button{min-height:56px;font:400 22px/1 Anton,sans-serif;border:0;background:var(--red);color:#fff;cursor:pointer;border-radius:0}.buy button:hover{background:#c9330f}.buy [data-body-id-button]{background:var(--ink);font:650 17px/1.2 'Work Sans',sans-serif;border-radius:0;min-height:56px}.buy [data-body-id-button]:hover{background:#3a332c}.said{min-height:24px;margin:0;font-weight:600}
+ul.guide{padding:0;margin:0;list-style:none}ul.guide li{padding:8px 0;border-top:2px solid var(--ink)}ul.guide b{display:inline-block;min-width:44px}
+footer{background:var(--ink);color:#fff;padding:36px var(--gut);display:flex;flex-wrap:wrap;gap:10px 40px;justify-content:space-between}
+@media(max-width:820px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.pdp{grid-template-columns:minmax(0,1fr)}.pdp form{padding-left:var(--gut)}.buy{max-width:none}}`,
+  frame: (body) => html`<header><a href="/" class="big">Kiosk 66</a><a href="/bag">Bag (<span data-bag>0</span>)</a></header><nav aria-label="Shop"><a href="/">Everything</a>${Object.keys(GROUPS).filter((g) => g !== 'dresses').map((g) => html`<a href="/?show=${g}" data-group="${g}">${g[0].toUpperCase() + g.slice(1).replaceAll('-', ' ')}</a>`)}</nav><main>${body}</main><footer><span>Kiosk 66. Street goods from the corner.</span><span>${NOTICE}</span></footer>`,
+  home: (items, group) => html`<h2>${group ? group[0].toUpperCase() + group.slice(1).replaceAll('-', ' ') : 'Fresh on the counter'}</h2><div class="grid ${items.length < 6 ? 'even' : ''}">${items.map(card)}</div>`,
+  product: (i, button, related) => html`<div class="pdp" style="--f:${field(i)}"><div class="pic"><img data-picture src="${picture(i.id, i.colours[0].name)}" alt="${i.name}" width="900" height="1125"></div><form data-product><h1>${i.name}</h1><p class="price">${price(i.price)}</p><p>${i.blurb}</p>
+<fieldset><legend>Colour</legend><div class="opts">${i.colours.map((c, n) => html`<label><input type="radio" name="colour" value="${c.name}" data-picture-src="${picture(i.id, c.name)}" ${n ? '' : 'checked'}><span class="sw"><i style="background:${c.hex}"></i>${c.name}</span></label>`)}</div></fieldset>
+<fieldset><legend>Size</legend><div class="opts">${i.sizes.map((s) => html`<label><input type="radio" name="size" value="${s.label}" id="size-${slug(s.label)}"><span>${s.label}</span></label>`)}</div></fieldset>
+<div class="buy">${button}<button type="submit">Add to bag</button><p class="said" role="status" data-said></p></div>${i.sizes[0].body ? html`<ul class="guide">${i.sizes.map((s) => html`<li><b>${s.label}</b> ${range(s)}</li>`)}</ul>` : ''}<p>${i.material}. ${i.care}.</p></form></div><h2>Also on the counter</h2><div class="grid even">${related.map(card)}</div>`,
+};

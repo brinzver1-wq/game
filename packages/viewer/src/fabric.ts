@@ -40,9 +40,9 @@ export function garmentMaterial(look: GarmentLook, fabric: FabricName, maps: { c
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>\nvarying vec2 vCm; varying vec2 vFit; uniform int uKind; uniform float uRelief,uFit;\n${GLSL}`)
       .replace('#include <map_fragment>', /* glsl */ `#include <map_fragment>
-        float px=max(length(dFdx(vCm)),length(dFdy(vCm))); float fade=1.-smoothstep(.05,uKind==2||uKind==7?.4:.16,px); float wv=weave(vCm);
-        if(uKind==4) diffuseColor.rgb=mix(diffuseColor.rgb,mix(diffuseColor.rgb*.78,diffuseColor.rgb*.75+vec3(.17,.18,.19)*uRelief,wv),fade*uRelief);
-        else diffuseColor.rgb*=mix(1.,.82+.3*wv,fade*min(1.,uRelief));
+        float px=max(length(dFdx(vCm)),length(dFdy(vCm))); vec2 fr=uKind==2?vec2(.12,.26):uKind==7?vec2(.1,.2):uKind==3?vec2(.014,.036):uKind==4?vec2(.035,.085):uKind==0?vec2(.03,.075):vec2(.05,.16); float fade=1.-smoothstep(fr.x,fr.y,px); float wv=weave(vCm);
+        if(uKind==4) diffuseColor.rgb=mix(diffuseColor.rgb,mix(diffuseColor.rgb*.84,diffuseColor.rgb*1.02+vec3(.1,.105,.11)*uRelief,wv),fade*uRelief);
+        else diffuseColor.rgb*=mix(1.,.85+.3*wv,fade*min(1.,uRelief));
         diffuseColor.rgb*=.965+.07*vn(vCm*.35);
         if(!gl_FrontFacing) diffuseColor.rgb*=.62;
         if(uFit>.001){

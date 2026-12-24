@@ -13,17 +13,26 @@ export function studioEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture 
   panel(9, 3, 0, 9, 0, 3.4);
   panel(3, 9, 6, 3, -7, 4.2, '#f9fbff');
   panel(3, 9, -7, 3, -6, 2.4, '#fffdf9');
-  panel(20, 20, 0, -7, 0, 0.7, '#dcdad6');
+  panel(20, 20, 0, -7, 0, 0.8, '#e2e1de');
+  panel(12, 6, 1, -3, 9, 1.5); // low front fill, so trousers are as readable as tops
   const gen = new THREE.PMREMGenerator(renderer);
   const tex = gen.fromScene(s, 0.02).texture;
   gen.dispose();
   return tex;
 }
 
+/**
+ * Khronos PBR Neutral without its first step. That step subtracts the 4 % mirror reflection of glossy materials, which
+ * makes matt fabric too dark and too saturated. Without it a front-lit fabric shows the colour the shop specified.
+ */
+const FABRIC_TONE = /* glsl */ `vec3 CustomToneMapping( vec3 color ) {
+  color *= toneMappingExposure; float peak = max( color.r, max( color.g, color.b ) ); if ( peak < 0.76 ) return color;
+  float d = 0.24, p = 1.0 - d * d / ( peak + d - 0.76 ); color *= p / peak; return mix( color, vec3( p ), 1.0 - 1.0 / ( 0.15 * ( peak - p ) + 1.0 ) );
+}`;
 export function configureRenderer(r: THREE.WebGLRenderer) {
-  // Khronos PBR Neutral: made for product pages, keeps fabric colours close to their real value.
-  r.toneMapping = THREE.NeutralToneMapping;
-  r.toneMappingExposure = 1;
+  THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace(/vec3 CustomToneMapping\( vec3 color \) \{ return color; \}/, FABRIC_TONE);
+  r.toneMapping = THREE.CustomToneMapping;
+  r.toneMappingExposure = 1.07;
   r.shadowMap.enabled = true;
   r.shadowMap.type = THREE.VSMShadowMap;
   r.outputColorSpace = THREE.SRGBColorSpace;

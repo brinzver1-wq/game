@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { decodeHidden, readGlb, type FabricName, type GarmentExtras, type GarmentLook, type LookExtras } from '@bodyid/engine';
-import { paintAtlas } from './atlas.ts';
+import { decodeHidden, readGlb, smoothNormals, type FabricName, type GarmentExtras, type GarmentLook, type LookExtras } from '@bodyid/engine';
+import { paintAtlas, QUILT } from './atlas.ts';
 import { garmentMaterial, type GarmentMaterial, type ViewMode } from './fabric.ts';
 
 export interface WornItem { id: string; look: GarmentLook; fabric: FabricName; shoe?: { upper: string; sole?: string; laces?: string; leather?: boolean } }
@@ -18,12 +18,18 @@ export class LookView {
     for (const m of meshes) {
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(m.normal, 3)); g.setIndex(new THREE.BufferAttribute(m.index, 1)); v.trash.push(g);
       if (m.name.startsWith('shoes:')) {
-        const part = m.name.slice(6), shoe = items.find((i) => i.shoe)?.shoe ?? { upper: '#e9e6df' }, col = part === 'upper' ? shoe.upper : part === 'sole' ? shoe.sole ?? '#f3f1ea' : shoe.laces ?? '#ffffff';
-        const mat = new THREE.MeshPhysicalMaterial({ color: col, roughness: part === 'upper' ? (shoe.leather ? 0.38 : 0.7) : 0.75, clearcoat: part === 'upper' && shoe.leather ? 0.3 : 0, clearcoatRoughness: 0.4, side: THREE.DoubleSide }); v.trash.push(mat);
+        const part = m.name.slice(6), shoe = items.find((i) => i.shoe)?.shoe ?? { upper: '#e9e6df' }, col = part === 'upper' || part === 'accent' ? shoe.upper : part === 'sole' ? shoe.sole ?? '#f3f1ea' : shoe.laces ?? '#ffffff', skin = part === 'upper' || part === 'accent';
+        const mat = new THREE.MeshPhysicalMaterial({ color: col, roughness: skin ? (shoe.leather ? 0.38 : 0.7) : 0.75, clearcoat: skin && shoe.leather ? 0.3 : 0, clearcoatRoughness: 0.4, side: THREE.DoubleSide }); v.trash.push(mat);
         const mesh = new THREE.Mesh(g, mat); mesh.castShadow = mesh.receiveShadow = true; v.group.add(mesh); continue;
       }
       const item = items.find((i) => i.id === m.name); if (!item) continue;
       const { panels } = m.extras as unknown as GarmentExtras, n = m.pos.length / 3;
+      if (item.look.details?.includes('quilted')) {
+        // Padding: every chamber between two seams bulges outwards.
+        const P = m.pos, N = m.normal, puffed = new Float32Array(P);
+        for (let i = 0; i < n; i++) { const pn = panels[m.fit![i * 4 + 2]], soft = pn.part === 'main' && !/leaf|stand/.test(pn.name), h = soft ? 1.7 * Math.abs(Math.sin((m.uv![i * 2 + 1] / QUILT) * Math.PI)) ** 0.6 : 0.5; for (let e = 0; e < 3; e++) puffed[i * 3 + e] += N[i * 3 + e] * h; }
+        P.set(puffed); m.normal.set(smoothNormals(P, m.index)); (g.attributes.position as THREE.BufferAttribute).needsUpdate = (g.attributes.normal as THREE.BufferAttribute).needsUpdate = true;
+      }
       const photo = item.look.photo ? await new THREE.ImageLoader().setCrossOrigin('anonymous').loadAsync(item.look.photo.url).catch(() => undefined) : undefined;
       const a = paintAtlas(panels, item.look, size, photo), uv = new Float32Array(n * 2), fit = new Float32Array(n * 2);
       for (let i = 0; i < n; i++) { const [x, y] = a.map(m.fit![i * 4 + 2], m.uv![i * 2], m.uv![i * 2 + 1]); uv[i * 2] = x; uv[i * 2 + 1] = y; fit[i * 2] = m.fit![i * 4] / 255; fit[i * 2 + 1] = m.fit![i * 4 + 1] / 255; }

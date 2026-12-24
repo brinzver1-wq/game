@@ -18,6 +18,24 @@
     "esbuild": "^0.28.2",
     "sharp": "^0.35.6",
     "typescript": "^7.1.2",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "playwright": "1.63.0"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "dev": "node scripts/run.mjs dev",
+    "dev:phone": "node scripts/run.mjs dev --phone",
+    "build": "node scripts/run.mjs build",
+    "start": "node scripts/run.mjs start",
+    "typecheck": "npm run typecheck:engine && npm run typecheck:viewer && npm run typecheck:web && npm run typecheck:stores",
+    "typecheck:engine": "tsc -p packages/engine/tsconfig.json --noEmit",
+    "typecheck:viewer": "tsc -p packages/viewer/tsconfig.json --noEmit",
+    "typecheck:web": "tsc -p apps/web/tsconfig.json --noEmit",
+    "typecheck:stores": "tsc -p apps/stores/tsconfig.json --noEmit",
+    "test": "npm run test:engine && npm run test:web",
+    "test:engine": "cd packages/engine && vitest run",
+    "test:web": "cd apps/web && vitest run",
+    "test:e2e": "node apps/web/e2e/run.ts",
+    "shoot": "node apps/stores/tools/shoot.ts"
   }
 }
