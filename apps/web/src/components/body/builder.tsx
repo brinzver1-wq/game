@@ -12,7 +12,7 @@ import { Icon } from '../icons.tsx';
 import { StageView, TurnButtons, useStage } from '../stage.tsx';
 import { Button, Check, Field, Notice, Segmented, Slider } from '../ui.tsx';
 import { Capture } from './capture.tsx';
-import { LookFields, MeasureList, Num } from './fields.tsx';
+import { LookFields, MeasureList, Num, WeightNum } from './fields.tsx';
 
 const STEPS = ['Basics', 'Measure', 'Look', 'Check'] as const;
 const BLOCKS = [{ value: 'female', label: 'Women’s' }, { value: 'male', label: 'Men’s' }, { value: 'neutral', label: 'Both' }] as const;
@@ -50,7 +50,7 @@ export function Builder({ me, next }: { me: AppState; next: string }) {
         <div className="stack" style={{ '--gap': '8px' }}><p className="legend" id="block">Which clothes do you usually shop?</p><Segmented wide label="Which clothes do you usually shop?" value={(block ?? '') as BodyInput['block']} options={BLOCKS} onChange={setBlock} /><p className="hint">Sets the starting shape. You see products from all departments either way.</p>{tried && !block && <p className="error" role="alert">Please choose one.</p>}</div>
         <div className="stack" style={{ '--gap': '14px' }}><div className="row between"><p className="legend">Height and weight</p><Segmented label="Units" value={units} options={[{ value: 'metric', label: 'cm, kg' }, { value: 'imperial', label: 'ft, lb' }]} onChange={setUnits} /></div>
           <div className="pair">{units === 'metric' ? <Num label="Height" value={heightCm} min={135} max={215} unit="cm" onChange={setHeight} /> : <div className="pair tight"><Num label="Height" value={inches === undefined ? undefined : Math.floor(inches / 12)} min={4} max={7} unit="ft" onChange={(v) => v !== undefined && setHeight(Math.min(215, Math.max(135, (v * 12 + (inches ?? 0) % 12) * 2.54)))} /><Num label="Inches" value={inches === undefined ? undefined : inches % 12} min={0} max={11.9} unit="in" onChange={(v) => v !== undefined && setHeight(Math.min(215, Math.max(135, (Math.floor((inches ?? 66) / 12) * 12 + v) * 2.54)))} /></div>}
-            <Num label="Weight (optional)" optional value={weightKg === undefined ? undefined : units === 'metric' ? weightKg : Math.round(weightKg * 2.20462)} min={units === 'metric' ? 35 : 78} max={units === 'metric' ? 230 : 507} unit={units === 'metric' ? 'kg' : 'lb'} onChange={(v) => setWeight(v === undefined ? undefined : units === 'metric' ? v : Math.round(v * 4.53592) / 10)} /></div>{tried && !heightCm && <p className="error" role="alert">Please enter your height.</p>}</div>
+            <WeightNum label="Weight (optional)" optional units={units} value={weightKg} onChange={setWeight} /></div>{tried && !heightCm && <p className="error" role="alert">Please enter your height.</p>}</div>
         <div><p className="legend">Build</p><Slider label="Build" value={build} min={-1} max={1} step={0.1} onChange={setBuild} ends={['Softer', 'More muscular']} text={build < -0.3 ? 'softer' : build > 0.3 ? 'more muscular' : 'average'} /></div>
         {!old && <p className="small muted">Only looking around? <Link className="link" href="/demo">Borrow a demo body</Link></p>}
       </div>}
@@ -58,7 +58,7 @@ export function Builder({ me, next }: { me: AppState; next: string }) {
       {step === 1 && <div className="stack" style={{ '--gap': '20px' }}>
         <div className="stack" style={{ '--gap': '8px' }}><h1 className="try-name">Your measurements</h1><p className="muted">Optional. Everything you leave empty is estimated from your height and weight, and marked as an estimate.</p></div>
         <Segmented wide label="How to measure" value={how} options={[{ value: 'tape', label: 'Tape measure' }, { value: 'camera', label: 'Camera' }]} onChange={setHow} />
-        {how === 'camera' ? <Capture service={me.services.bodyScan} basics={input} consents={{ photos: me.consents['body-photos'], external: me.consents['external-ai'] }} onDone={() => setHow('tape')} onMeasured={(m, label) => { setGiven({ ...given, ...m }); setOrigin(Object.fromEntries(Object.keys(m).map((k) => [k, label]))); setHow('tape'); }} /> : <>
+        {how === 'camera' ? <Capture service={me.services.bodyScan} basics={input} units={units} onWeight={setWeight} consents={{ photos: me.consents['body-photos'], external: me.consents['external-scan'] }} onDone={() => setHow('tape')} onMeasured={(m, label) => { setGiven({ ...given, ...m }); setOrigin(Object.fromEntries(Object.keys(m).map((k) => [k, label]))); setHow('tape'); }} /> : <>
           <MeasureList keys={MAIN} given={given} solved={solved} active={active} setActive={setActive} units={units} origin={origin} onChange={(k, v) => { setGiven((g) => { const n = { ...g }; if (v === undefined) delete n[k]; else n[k] = v; return n; }); setOrigin((o) => { const n = { ...o }; delete n[k]; return n; }); }} />
           <details className="more"><summary>More measurements<Icon name="down" size={18} /></summary><MeasureList keys={MORE} given={given} solved={solved} active={active} setActive={setActive} units={units} origin={origin} onChange={(k, v) => setGiven((g) => { const n = { ...g }; if (v === undefined) delete n[k]; else n[k] = v; return n; })} /></details>
           {solved?.warnings.map((w) => <Notice key={w} kind="warn" icon="warn">{w}</Notice>)}</>}

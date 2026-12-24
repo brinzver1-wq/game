@@ -28,8 +28,37 @@ describe('FASHN', () => {
 describe('Bodygram', () => {
   it('converts millimetres to our measurements', async () => {
     const { bodygramProvider } = await import('../src/server/providers/body/index.ts'); answer = () => ({ body: { entry: { status: 'success', measurements: [{ name: 'bustGirth', unit: 'mm', value: 912 }, { name: 'waistGirth', unit: 'mm', value: 741 }, { name: 'unknownThing', unit: 'mm', value: 500 }] } } });
-    const pic = { data: await jpeg(), mime: 'image/jpeg' }, r = await bodygramProvider.measure({ basics: { block: 'female', heightCm: 170, weightKg: 64 }, front: pic, right: pic }); expect(r.measurements).toEqual({ chest: 91.2, waist: 74.1 });
-    expect(seen.at(-1)).toMatchObject({ url: '/api/orgs/org_1/scans', body: { photoScan: { height: 1700, weight: 64000 } } }); answer = () => ({ body: { entry: { status: 'failure' } } }); await expect(bodygramProvider.measure({ basics: { block: 'female', heightCm: 170 }, front: pic, right: pic })).rejects.toThrow();
+    const pic = { data: await jpeg(), mime: 'image/jpeg' }, r = await bodygramProvider.measure({ basics: { block: 'neutral', heightCm: 170, weightKg: 64 }, age: 41, scanAs: 'male', front: pic, right: pic }); expect(r.measurements).toEqual({ chest: 91.2, waist: 74.1 });
+    expect(seen.at(-1)).toMatchObject({ url: '/api/orgs/org_1/scans', body: { photoScan: { height: 1700, weight: 64000, age: 41, gender: 'male' } } }); answer = () => ({ body: { entry: { status: 'failure' } } }); await expect(bodygramProvider.measure({ basics: { block: 'female', heightCm: 170, weightKg: 64 }, age: 41, scanAs: 'female', front: pic, right: pic })).rejects.toThrow();
+  });
+});
+describe('with both services connected', () => {
+  const upright = async () => { const f = new FormData(); f.set('file', new File([new Uint8Array(await sharp({ create: { width: 700, height: 1200, channels: 3, background: '#9a8f85' } }).jpeg().toBuffer())], 'me.jpg', { type: 'image/jpeg' })); return f; };
+  it('photos go to a company only after a permission that names it, and only what is needed', async () => {
+    const { BODY, Browser, waitForJob } = await import('./helpers.ts'), me = await new Browser().signUp('kai@example.com', 'Kai'); await me.app('PUT', '/body', { input: BODY, consent: true }); await me.app('POST', '/consent', { kind: 'body-photos', granted: true });
+    const calls = () => seen.filter((r) => r.method === 'POST').length, before = calls(); expect((await me.app('GET', '/me')).body.services).toMatchObject({ bodyScan: { id: 'bodygram' }, photoTryOn: { id: 'fashn', demo: false, external: true } });
+    // Body scan: nothing is sent without age, weight and permission. The two photos are gone right after.
+    for (const v of ['front', 'right']) expect((await me.app('PUT', `/photos/${v}`, await upright())).status).toBe(200);
+    const scan = { block: 'neutral', heightCm: 170, weightKg: 64, age: 41, scanAs: 'female' }; const missing = await me.app('POST', '/body/measure', { block: 'female', heightCm: 170 }); expect(missing.status).toBe(400); expect(missing.body.error.issues.map((i: { path: string }) => i.path).sort()).toEqual(['age', 'scanAs', 'weightKg']);
+    expect((await me.app('POST', '/body/measure', scan)).body.error.code).toBe('consent_required'); expect(calls()).toBe(before);
+    await me.app('POST', '/consent', { kind: 'external-scan', granted: true }); answer = () => ({ body: { entry: { status: 'success', measurements: [{ name: 'bustGirth', unit: 'mm', value: 905 }] } } });
+    expect((await me.app('POST', '/body/measure', scan)).body.measurements).toEqual({ chest: 90.5 }); expect((await me.app('GET', '/me')).body.photos).toHaveLength(0); expect(JSON.stringify(seen.at(-1)!.body)).not.toMatch(/kai|example/i);
+    // Photo try-on: the permission for the scan does not count here.
+    const form = await upright(); form.set('data', JSON.stringify({ name: 'Found shirt', category: 'shirt', colour: '#6b7a5e', sizes: [{ label: 'M', garment: { chest: 56, length: 74 } }], mayUseImage: true })); const shirt = (await me.app('POST', '/products', form)).body, s = (await me.app('POST', '/tryons', { productId: shirt.id })).body, go = (again?: boolean) => me.app('POST', `/tryons/${s.id}/render`, { kind: 'photo', again });
+    await me.app('PUT', '/photos/tryon', await upright()); const sent = calls(); expect((await go()).body.error.code).toBe('consent_required'); expect(calls()).toBe(sent);
+    await me.app('POST', '/consent', { kind: 'external-photo', granted: true }); const out = `data:image/jpeg;base64,${Buffer.from(await jpeg()).toString('base64')}`; answer = (p) => ({ body: p === '/v1/run' ? { id: `p-${calls()}`, error: null } : { status: 'completed', output: [out], error: null } });
+    const first = await waitForJob(me, (await go()).body.id); expect(first).toMatchObject({ status: 'completed', demo: false, provider: 'fashn' }); const run = seen.findLast((r) => r.url === '/v1/run')!; expect(Object.keys(run.body.inputs).sort()).toEqual(['category', 'garment_image', 'mode', 'model_image', 'moderation_level', 'output_format', 'return_base64', 'seed']);
+    // Opening the page again costs nothing, asking for another picture does.
+    const paid = calls(); expect((await go()).body.id).toBe(first.id); expect(calls()).toBe(paid); const second = await waitForJob(me, (await go(true)).body.id); expect(second.id).not.toBe(first.id); expect(calls()).toBe(paid + 1); expect(seen.findLast((r) => r.url === '/v1/run')!.body.inputs.seed).not.toBe(run.body.inputs.seed);
+    // Without a picture of the product nobody is sent anywhere.
+    const plain = new FormData(); plain.set('data', JSON.stringify({ name: 'No picture', category: 'shirt', sizes: [{ label: 'M', garment: { chest: 56 } }] })); const bare = (await me.app('POST', '/tryons', { productId: (await me.app('POST', '/products', plain)).body.id })).body; expect((await me.app('POST', `/tryons/${bare.id}/render`, { kind: 'photo' })).body.error.code).toBe('no_product_picture');
+    // Taking the permission back removes the pictures made with it, and nothing more can be sent.
+    await me.app('POST', '/consent', { kind: 'external-photo', granted: false }); for (const j of [first, second]) expect((await me.app('GET', `/jobs/${j.id}/result`)).status).toBe(404); expect((await go(true)).body.error.code).toBe('consent_required');
+  });
+  it('another company has to be agreed to again', async () => {
+    const { db, t } = await import('../src/server/db/client.ts'), { consents, recordConsent } = await import('../src/server/services/profile.ts'), { eq } = await import('drizzle-orm'), d = await db(), [u] = await d.select().from(t.user).where(eq(t.user.email, 'kai@example.com'));
+    await recordConsent(u.id, 'external-photo', true); expect((await consents(u.id))['external-photo']).toMatchObject({ granted: true, textVersion: expect.stringMatching(/ fashn$/) });
+    await d.update(t.consent).set({ textVersion: '2026-12-24 some-other-service' }).where(eq(t.consent.kind, 'external-photo')); expect((await consents(u.id))['external-photo'].granted).toBe(false);
   });
 });
 describe('object storage', () => {

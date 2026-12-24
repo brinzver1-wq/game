@@ -41,11 +41,12 @@ class S3 implements Backend {
   async get(key: string) { const r = await this.ok(this.call('GET', key)); return r.status === 404 ? null : new Uint8Array(await r.arrayBuffer()); }
   async remove(key: string) { await this.ok(this.call('DELETE', key)); }
   async removePrefix(prefix: string) {
-    for (;;) {
+    for (let page = 0; page < 2000; page++) {
       const xml = await (await this.ok(this.call('GET', '', '', { 'list-type': '2', prefix, 'max-keys': '500' }))).text(), keys = [...xml.matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1]);
       if (!keys.length) return;
       await Promise.all(keys.map((k) => this.remove(k)));
     }
+    throw new Error('Object storage keeps listing deleted files');
   }
 }
 const backend: Backend = env.s3 ? new S3(env.s3) : new Disk();

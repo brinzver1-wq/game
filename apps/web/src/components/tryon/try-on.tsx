@@ -53,7 +53,7 @@ export function TryOn({ initial, me: first, owned }: { initial: SessionView; me:
   const up = () => window.scrollTo({ top: 0, behavior: 'smooth' });
   const wear = async (picks: Item[]) => { await change([main, ...picks]); up(); };
 
-  const photo = async () => { setPhotoBusy(true); setPhotoError(null); setPhotoJob(null); up(); try { setPhotoJob(await render(s.id, 'photo', setPhotoJob, new AbortController().signal)); } catch (e) { setPhotoError(messageOf(e)); } finally { setPhotoBusy(false); } };
+  const photo = async () => { const again = photoJob?.status === 'completed'; setPhotoBusy(true); setPhotoError(null); setPhotoJob(null); up(); try { setPhotoJob(await render(s.id, 'photo', setPhotoJob, new AbortController().signal, again)); } catch (e) { setPhotoError(messageOf(e)); } finally { setPhotoBusy(false); } };
   const back = async () => { setLeaving(true); try { const { url } = await api<{ url: string | null }>('POST', `/tryons/${s.id}/return`); if (!url) return setLeaving(false); location.assign(url);
     // The phone app opens the shop outside and stays on this page, and browsers may bring the page back as it was left.
     setTimeout(() => setLeaving(false), 2500); } catch (e) { setLeaving(false); toast(messageOf(e)); } };

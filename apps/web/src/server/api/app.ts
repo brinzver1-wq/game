@@ -66,7 +66,7 @@ export const appApi = router<CurrentUser>('/api/app', requireUser, {
   'PUT /photos/:view': async (req, p, u) => { await notGuest(u); limit(`photo:${u.id}`, 20, 300); const { file } = await upload(req); if (!file) throw new ApiError(400, 'invalid_input', 'No picture was sent.'); await body.savePhoto(u.id, z.enum(body.VIEWS).parse(p.view), file); return json({ photos: await body.photoList(u.id) }); },
   'GET /photos/:view': async (_r, p, u) => { const f = await body.photo(u.id, z.enum(body.VIEWS).parse(p.view)); if (!f) throw new ApiError(404, 'not_found', 'There is no such photo.'); return fileResponse(f.data, f.mime); },
   'DELETE /photos/:view': async (_r, p, u) => { await body.deletePhotos(u.id, [z.enum(body.VIEWS).parse(p.view)]); return json({ photos: await body.photoList(u.id) }); },
-  'POST /body/measure': async (req, _p, u) => { await notGuest(u); limit(`scan:${u.id}`, 5, 3600); return json(await body.measureFromPhotos(u.id, await input(req, body.bodyInput))); },
+  'POST /body/measure': async (req, _p, u) => { await notGuest(u); limit(`scan:${u.id}`, 5, 3600); return json(await body.measureFromPhotos(u.id, await input(req, body.scanInput))); },
 
   // arriving from a shop and going back
   'POST /handoff': async (req, _p, u) => {
@@ -83,7 +83,7 @@ export const appApi = router<CurrentUser>('/api/app', requireUser, {
   'POST /tryons': async (req, _p, u) => { const v = await input(req, z.object({ productId: z.string().max(60), colour: z.string().max(60).nullish(), size: z.string().max(20).nullish() })); return session(u.id, await tryon.startSession(u.id, v)); },
   'GET /tryons/:id': async (_r, p, u) => session(u.id, await tryon.sessionFor(u.id, p.id)),
   'PATCH /tryons/:id': async (req, p, u) => { const v = await input(req, z.object({ items: tryon.itemsInput })); return session(u.id, await tryon.changeItems(u.id, p.id, v.items)); },
-  'POST /tryons/:id/render': async (req, p, u) => { const v = await input(req, z.object({ kind: z.enum(['3d', 'photo']).default('3d') })); return json(tryon.jobView(await tryon.startRender(u.id, await tryon.sessionFor(u.id, p.id), v.kind))); },
+  'POST /tryons/:id/render': async (req, p, u) => { const v = await input(req, z.object({ kind: z.enum(['3d', 'photo']).default('3d'), again: z.boolean().optional() })); return json(tryon.jobView(await tryon.startRender(u.id, await tryon.sessionFor(u.id, p.id), v.kind, v.again))); },
   'POST /tryons/:id/outfits': async (req, p, u) => { limit(`style:${u.id}`, 60, 60); return json({ outfits: await recommend(u.id, await tryon.sessionFor(u.id, p.id), await input(req, stylingInput)) }); },
   'GET /jobs/:id': async (_r, p, u) => json(tryon.jobView(await tryon.jobFor(u.id, p.id))),
   'GET /jobs/:id/result': async (_r, p, u) => { const f = await tryon.jobResult(u.id, p.id); return fileResponse(f.data, f.mime, { maxAge: 3600 }); },

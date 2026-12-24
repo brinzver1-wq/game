@@ -47,6 +47,7 @@ export async function setConsent(userId: string, kind: ConsentKind, granted: boo
   if (!granted && kind === 'body-data') return deleteBody(userId);
   await recordConsent(userId, kind, granted);
   if (!granted && kind === 'body-photos') await deletePhotos(userId);
+  if (!granted && kind === 'external-photo') await deletePhotoResults([userId]);
 }
 export async function consentView(userId: string) { return Object.fromEntries(Object.entries(await consents(userId)).map(([k, v]) => [k, v.granted])) as Record<ConsentKind, boolean>; }
 

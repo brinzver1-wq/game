@@ -58,7 +58,8 @@ export const verification = pgTable('verification', {
   updatedAt: updated(),
 }, (t) => [index('verification_identifier').on(t.identifier)]);
 
-export const CONSENTS = ['body-data', 'body-photos', 'external-ai'] as const;
+/** One permission per purpose. The two `external-` ones each name one outside company, see `consents()`. */
+export const CONSENTS = ['body-data', 'body-photos', 'external-scan', 'external-photo'] as const;
 export type ConsentKind = (typeof CONSENTS)[number];
 /** Append-only: every grant and every withdrawal is a new row. */
 export const consent = pgTable('consent', {

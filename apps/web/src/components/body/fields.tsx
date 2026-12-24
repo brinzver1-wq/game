@@ -9,12 +9,19 @@ import { Swatches } from '../ui.tsx';
 
 /** A number that may be empty. Reports only valid values and explains the others once the person leaves the field. */
 export function Num({ label, hideLabel, value, onChange, unit, min, max, placeholder, onFocus, optional, describe }: { label: string; hideLabel?: boolean; value: number | undefined; onChange: (v: number | undefined) => void; unit: string; min: number; max: number; placeholder?: string; onFocus?: () => void; optional?: boolean; describe?: string }) {
-  const show = (v: number | undefined) => (v === undefined ? '' : String(Math.round(v * 100) / 100)), [text, setText] = useState(show(value)), [touched, setTouched] = useState(false), own = useRef(value), id = useId();
+  const show = (v: number | undefined) => (v === undefined ? '' : String(Math.round(v * 100) / 100)), [text, setText] = useState(show(value)), [touched, setTouched] = useState(false), own = useRef(value), id = useId(), box = useRef<HTMLInputElement>(null), change = (t: string) => { setText(t); const v = Number(t.replace(',', '.')), ok = t.trim() !== '' && Number.isFinite(v) && v >= min && v <= max; own.current = ok ? v : undefined; if (ok || t.trim() === '') onChange(ok ? v : undefined); };
+  // Keeps what someone typed before the page was ready.
+  useEffect(() => { if (box.current && box.current.value !== text) change(box.current.value); }, []);
   useEffect(() => { if (value !== own.current) { own.current = value; setText(show(value)); } }, [value]);
   const n = Number(text.replace(',', '.')), empty = text.trim() === '', bad = empty ? !optional : !Number.isFinite(n) || n < min || n > max;
-  return <div className="field"><label htmlFor={id} className={hideLabel ? 'sr' : ''}>{label}</label><span className="unit"><input id={id} className="input" inputMode="decimal" autoComplete="off" value={text} placeholder={placeholder} aria-invalid={(touched && bad) || undefined} aria-describedby={[touched && bad ? `${id}e` : '', describe ?? ''].join(' ').trim() || undefined} onFocus={onFocus} onBlur={() => setTouched(true)}
-    onChange={(e) => { const t = e.target.value; setText(t); const v = Number(t.replace(',', '.')), ok = t.trim() !== '' && Number.isFinite(v) && v >= min && v <= max; own.current = ok ? v : undefined; if (ok || t.trim() === '') onChange(ok ? v : undefined); }} /><span>{unit}</span></span>
+  return <div className="field"><label htmlFor={id} className={hideLabel ? 'sr' : ''}>{label}</label><span className="unit"><input ref={box} id={id} className="input" inputMode="decimal" autoComplete="off" value={text} placeholder={placeholder} aria-invalid={(touched && bad) || undefined} aria-describedby={[touched && bad ? `${id}e` : '', describe ?? ''].join(' ').trim() || undefined} onFocus={onFocus} onBlur={() => setTouched(true)}
+    onChange={(e) => change(e.target.value)} /><span>{unit}</span></span>
     {touched && bad && <span className="error" id={`${id}e`} role="alert">{empty ? 'Please fill this in.' : `Between ${min} and ${max} ${unit}`}</span>}</div>;
+}
+
+export function WeightNum({ label, value, onChange, units, optional }: { label: string; value: number | undefined; onChange: (kg: number | undefined) => void; units: Units; optional?: boolean }) {
+  const metric = units === 'metric';
+  return <Num label={label} optional={optional} value={value === undefined ? undefined : metric ? value : Math.round(value * 2.20462)} min={metric ? 35 : 78} max={metric ? 230 : 507} unit={metric ? 'kg' : 'lb'} onChange={(v) => onChange(v === undefined ? undefined : metric ? v : Math.round(v * 4.53592) / 10)} />;
 }
 
 /** One line per measurement. The active one is shown with a tape on the avatar. */

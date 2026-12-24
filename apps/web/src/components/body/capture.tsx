@@ -3,8 +3,10 @@ import type { BodyInput } from '@bodyid/engine/body/solve';
 import type { MeasureKey } from '@bodyid/engine/body/measure';
 import { useEffect, useRef, useState } from 'react';
 import { api, messageOf } from '@/lib/api';
+import type { Units } from '@/lib/measures';
 import { Icon } from '../icons.tsx';
-import { Button, Check, Notice } from '../ui.tsx';
+import { Button, Check, Notice, Segmented } from '../ui.tsx';
+import { Num, WeightNum } from './fields.tsx';
 
 type View = 'front' | 'right';
 const VIEWS: Record<View, { title: string; text: string }> = { front: { title: 'From the front', text: 'Face the camera, arms slightly away from your body.' }, right: { title: 'From the side', text: 'Stay where you are and turn, so your right side faces the camera. Arms hanging down.' } };
@@ -14,8 +16,10 @@ const beep = (ctx: AudioContext | null, high: boolean) => { if (!ctx) return; co
  * Guided two-photo capture. With a scan service the photos are uploaded, measured and deleted. Without one this is a
  * rehearsal: nothing leaves the device and nothing is measured, and the screen says so.
  */
-export function Capture({ service, basics, consents, onDone, onMeasured }: { service: { id: string; label: string } | null; basics: BodyInput; consents: { photos: boolean; external: boolean }; onDone: () => void; onMeasured: (m: Partial<Record<MeasureKey, number>>, label: string) => void }) {
+export function Capture({ service, basics, units, onWeight, consents, onDone, onMeasured }: { service: { id: string; label: string } | null; basics: BodyInput; units: Units; onWeight: (kg: number | undefined) => void; consents: { photos: boolean; external: boolean }; onDone: () => void; onMeasured: (m: Partial<Record<MeasureKey, number>>, label: string) => void }) {
   const [shots, setShots] = useState<Partial<Record<View, { blob: Blob; url: string }>>>({}), [view, setView] = useState<View | null>(null), [count, setCount] = useState<number | null>(null), [error, setError] = useState<string | null>(null), [agree, setAgree] = useState(consents.photos && consents.external), [phase, setPhase] = useState<'capture' | 'sending' | 'measuring' | 'rehearsed'>('capture');
+  // The scan service needs these three. The app never fills them in by itself.
+  const [age, setAge] = useState<number | undefined>(), [askWeight] = useState(!basics.weightKg), [scanAs, setScanAs] = useState<'female' | 'male' | ''>(basics.block === 'neutral' ? '' : basics.block), complete = age !== undefined && !!basics.weightKg && scanAs !== '';
   const video = useRef<HTMLVideoElement>(null), stream = useRef<MediaStream | null>(null), audio = useRef<AudioContext | null>(null), timer = useRef<ReturnType<typeof setInterval>>(undefined), file = useRef<HTMLInputElement>(null), wanted = useRef<View>('front');
   const stop = () => { clearInterval(timer.current); setCount(null); stream.current?.getTracks().forEach((t) => t.stop()); stream.current = null; };
   useEffect(() => () => { stop(); void audio.current?.close(); }, []);
@@ -37,9 +41,9 @@ export function Capture({ service, basics, consents, onDone, onMeasured }: { ser
     if (!service) { setPhase('rehearsed'); return; }
     setError(null); setPhase('sending');
     try {
-      await api('POST', '/consent', { kind: 'body-photos', granted: true }); await api('POST', '/consent', { kind: 'external-ai', granted: true });
+      await api('POST', '/consent', { kind: 'body-photos', granted: true }); await api('POST', '/consent', { kind: 'external-scan', granted: true });
       for (const v of ['front', 'right'] as const) { const d = new FormData(); d.set('file', shots[v]!.blob, `${v}.jpg`); await api('PUT', `/photos/${v}`, d); }
-      setPhase('measuring'); const r = await api<{ measurements: Partial<Record<MeasureKey, number>> }>('POST', '/body/measure', basics); onMeasured(r.measurements, `From your photos, ${service.label}`);
+      setPhase('measuring'); const r = await api<{ measurements: Partial<Record<MeasureKey, number>> }>('POST', '/body/measure', { ...basics, age, scanAs }); onMeasured(r.measurements, `From your photos, ${service.label}`);
     } catch (e) { setPhase('capture'); setError(messageOf(e)); }
   };
   if (phase === 'rehearsed') return <div className="stack"><Notice kind="warn"><b>Demo: your photos were not measured.</b> No body scan service is connected to this installation, so the pictures never left this device and are gone now. Use a tape measure instead.</Notice><Button onClick={onDone}>Enter measurements</Button></div>;
@@ -48,12 +52,16 @@ export function Capture({ service, basics, consents, onDone, onMeasured }: { ser
   const both = shots.front && shots.right;
   return <div className="stack">
     {!service && <Notice kind="warn"><b>Demo: no body scan service is connected.</b> You can walk through the guided capture, but nothing will be measured. The pictures stay on this device.</Notice>}
+    {service && <div className="stack" style={{ '--gap': '14px' }}>
+      <div className="pair"><Num label="Your age" value={age} min={18} max={110} unit="years" onChange={(v) => setAge(v === undefined ? undefined : Math.round(v))} />{askWeight && <WeightNum label="Weight" value={basics.weightKg} units={units} onChange={onWeight} />}</div>
+      {basics.block === 'neutral' && <div className="stack" style={{ '--gap': '8px' }}><p className="legend">Body type for the scan</p><Segmented wide label="Body type for the scan" value={scanAs as 'female' | 'male'} options={[{ value: 'female', label: 'Female' }, { value: 'male', label: 'Male' }]} onChange={setScanAs} /></div>}
+      <p className="hint">{service.label} needs this to measure you. Your age is not stored.</p></div>}
     <ul className="small stack" style={{ '--gap': '5px' }}><li>Close-fitting clothes, hair away from your neck, no shoes</li><li>Even light and a plain background</li><li>Put the phone upright at hip height and step back about two metres</li></ul>
     <ul className="shots">{(Object.keys(VIEWS) as View[]).map((v) => <li key={v}><div>{shots[v] ? <img src={shots[v].url} alt={`Your photo ${VIEWS[v].title.toLowerCase()}`} /> : <img className="pose" src={`/img/pose-${v}.webp`} alt="" />}</div><b className="small">{VIEWS[v].title}</b><div className="row wrap" style={{ '--gap': '6px' }}><Button small kind="line" icon="photo" onClick={() => open(v)}>{shots[v] ? 'Again' : 'Camera'}</Button><Button small kind="quiet" onClick={() => { wanted.current = v; file.current?.click(); }}>Choose file</Button></div></li>)}</ul>
     <input ref={file} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) keep(wanted.current, f); }} />
     {error && <Notice kind="bad" icon="warn">{error}</Notice>}
-    {service && both && <Check checked={agree} onChange={setAgree}>Send these two photos with my height, weight and clothing block to {service.label} to measure my body. BODY ID deletes them right after.</Check>}
-    <Button disabled={!both || (!!service && !agree)} onClick={send} icon={both ? undefined : 'lock'}>{service ? 'Measure my body' : 'Finish the rehearsal'}</Button>
+    {service && both && <Check checked={agree} onChange={setAgree}>Send these two photos with my height, weight, age and body type to {service.label} to measure my body. BODY ID deletes them right after.</Check>}
+    <Button disabled={!both || (!!service && (!agree || !complete))} onClick={send} icon={both ? undefined : 'lock'}>{service ? 'Measure my body' : 'Finish the rehearsal'}</Button>
     <p className="small muted">A photo scan is an estimate too. Check the result with a tape where it matters, and never treat it as a medical measurement.</p>
   </div>;
 }

@@ -3,6 +3,7 @@
  * Needs FASHN_API_KEY. Not exercised against the live service in this repository: tests use a stand-in server.
  */
 import 'server-only';
+import { randomInt } from 'node:crypto';
 import { CATEGORY, type Category } from '@bodyid/engine';
 import { env } from '../env.ts';
 import type { ProviderStatus, TryOnProvider } from './types.ts';
@@ -25,11 +26,11 @@ const MESSAGE: Record<string, string> = {
 };
 
 export const fashnProvider: TryOnProvider = {
-  id: 'fashn', kind: 'photo', label: 'FASHN photo try-on', demo: false, external: true,
+  id: 'fashn', kind: 'photo', label: 'FASHN', demo: false, external: true,
   available: () => !!env.fashnKey,
   async generateTryOn({ items, photo, productImage }) {
     if (!photo || !productImage) throw new Error('A photo and a product image are required');
-    const r = await call('/v1/run', { method: 'POST', body: JSON.stringify({ model_name: 'tryon-v1.6', inputs: { model_image: dataUrl(photo), garment_image: dataUrl(productImage), category: TYPE(items[0].product.category), mode: 'balanced', moderation_level: 'conservative', output_format: 'jpeg', return_base64: true } }) });
+    const r = await call('/v1/run', { method: 'POST', body: JSON.stringify({ model_name: 'tryon-v1.6', inputs: { model_image: dataUrl(photo), garment_image: dataUrl(productImage), category: TYPE(items[0].product.category), mode: 'balanced', moderation_level: 'conservative', output_format: 'jpeg', return_base64: true, seed: randomInt(2 ** 32) } }) });
     if (typeof r.id !== 'string') throw new Error('FASHN did not return a job id');
     return { jobId: r.id };
   },

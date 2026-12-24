@@ -111,7 +111,8 @@ export function garmentsFor(items: LookItem[], products: Products): { garments: 
 }
 
 const RENDER_VERSION = 1; // raise when the engine changes in a way that makes old results wrong
-export async function startRender(userId: string, s: Session, kind: '3d' | 'photo'): Promise<Job> {
+/** `again` asks for a new picture although there is one already. AI pictures differ each time, the 3D result does not. */
+export async function startRender(userId: string, s: Session, kind: '3d' | 'photo', again = false): Promise<Job> {
   limit(`render:${userId}`, 40, 60);
   const d = await db(), body = await requireBody(userId), products = await productsFor(userId, s.items.map((i) => i.productId)), provider = providerFor(kind);
   const items: TryOnItem[] = s.items.map((i) => { const p = products.get(i.productId); if (!p) throw notFound('One of these products'); return { product: p, colour: colourOf(p, i.colour), size: i.size, tucked: !!i.tucked }; });
@@ -120,15 +121,17 @@ export async function startRender(userId: string, s: Session, kind: '3d' | 'phot
   let me: Awaited<ReturnType<typeof photo>> = null;
   if (kind === 'photo') {
     if (CATEGORY[main.product.category].tryOn !== 'drape') throw new ApiError(422, 'not_wearable', 'Photo try-on works for tops, bottoms, dresses and jackets.');
-    if (provider.external && !(await consents(userId))['external-ai'].granted) throw new ApiError(400, 'consent_required', `We need your permission to send your photo to ${provider.label}.`);
+    if (provider.external && !(await consents(userId))['external-photo'].granted) throw new ApiError(400, 'consent_required', `We need your permission to send your photo to ${provider.label}.`);
     me = await photo(userId, 'tryon'); if (!me) throw new ApiError(400, 'photo_missing', 'Add a photo of yourself first.');
   }
   const cacheKey = sha256(JSON.stringify(kind === '3d' ? [RENDER_VERSION, provider.id, body.shape, garments, shoes] : [RENDER_VERSION, provider.id, sha256(me!.data), main.product.id, main.colour.name, main.product.updatedAt]));
   const known = await d.query.tryOnJob.findFirst({ where: and(eq(t.tryOnJob.userId, userId), eq(t.tryOnJob.cacheKey, cacheKey), inArray(t.tryOnJob.status, ['queued', 'processing', 'completed']), gt(t.tryOnJob.createdAt, new Date(Date.now() - 80 * 86_400_000))), orderBy: [desc(t.tryOnJob.createdAt)] });
-  if (known && (known.status === 'completed' || known.updatedAt.getTime() > Date.now() - 120_000)) { if (known.status === 'completed') await markCompleted(s); return known; }
+  if (known && !(again && kind === 'photo' && known.status === 'completed') && (known.status === 'completed' || known.updatedAt.getTime() > Date.now() - 120_000)) { if (known.status === 'completed') await markCompleted(s); return known; }
   // Someone flicking through sizes should not have to wait for sizes they already skipped.
   for (const old of await d.query.tryOnJob.findMany({ where: and(eq(t.tryOnJob.sessionId, s.id), eq(t.tryOnJob.kind, kind), eq(t.tryOnJob.status, 'queued')) })) if (old.externalId && providerById(old.provider)?.cancelJob?.(old.externalId)) await d.delete(t.tryOnJob).where(eq(t.tryOnJob.id, old.id));
-  const { jobId } = await provider.generateTryOn({ body: { shape: body.shape, version: body.version }, items: kind === 'photo' ? [main] : items, garments, shoes, ...(me && { photo: me, productImage: await productImage(userId, main.product, main.colour) }) }).catch((e) => { console.error('[try-on]', provider.id, e instanceof Error ? e.message : e); throw new ApiError(502, 'provider_failed', 'The try-on service did not accept this request. Please try again.'); });
+  const picture = me ? await productImage(userId, main.product, main.colour) : undefined;
+  if (kind === 'photo' && !picture && !provider.demo) throw new ApiError(422, 'no_product_picture', 'There is no usable picture of this product, and the photo service needs one. The 3D body works without it.');
+  const { jobId } = await provider.generateTryOn({ body: { shape: body.shape, version: body.version }, items: kind === 'photo' ? [main] : items, garments, shoes, ...(me && { photo: me, productImage: picture }) }).catch((e) => { console.error('[try-on]', provider.id, e instanceof Error ? e.message : e); throw new ApiError(502, 'provider_failed', 'The try-on service did not accept this request. Please try again.'); });
   const [j] = await d.insert(t.tryOnJob).values({ id: id('job'), userId, sessionId: s.id, provider: provider.id, kind, demo: provider.demo, cacheKey, items: s.items, externalId: jobId }).returning(); return j;
 }
 async function markCompleted(s: { handoffId: string | null; retailerId: string | null; productId: string }) {
