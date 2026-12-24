@@ -85,10 +85,11 @@ export const appApi = router<CurrentUser>('/api/app', requireUser, {
   },
 
   // trying on
-  'GET /tryons': async (_r, _p, u) => json({ items: await tryon.recentSessions(u.id, 24) }),
+  'GET /tryons': async (req, _p, u) => { const at = new URL(req.url).searchParams.get('before'), before = at ? new Date(at) : undefined; if (before && Number.isNaN(before.getTime())) throw new ApiError(400, 'invalid_input', 'This is not a date.'); return json(await tryon.triedOn(u.id, before)); },
   'POST /tryons': async (req, _p, u) => { const v = await input(req, z.object({ productId: z.string().max(60), colour: z.string().max(60).nullish(), size: z.string().max(20).nullish() })); return session(u.id, await tryon.startSession(u.id, v)); },
   'GET /tryons/:id': async (_r, p, u) => session(u.id, await tryon.sessionFor(u.id, p.id)),
   'PATCH /tryons/:id': async (req, p, u) => { const v = await input(req, z.object({ items: tryon.itemsInput })); return session(u.id, await tryon.changeItems(u.id, p.id, v.items)); },
+  'DELETE /tryons/:id': async (_r, p, u) => { await tryon.forgetSession(u.id, p.id); return json({ ok: true }); },
   'POST /tryons/:id/render': async (req, p, u) => { const v = await input(req, z.object({ kind: z.enum(['3d', 'photo']).default('3d'), again: z.boolean().optional() })); return json(tryon.jobView(await tryon.startRender(u.id, await tryon.sessionFor(u.id, p.id), v.kind, v.again))); },
   'POST /tryons/:id/outfits': async (req, p, u) => { limit(`style:${u.id}`, 60, 60); return json({ outfits: await recommend(u.id, await tryon.sessionFor(u.id, p.id), await input(req, stylingInput)) }); },
   'GET /jobs/:id': async (_r, p, u) => json(tryon.jobView(await tryon.jobFor(u.id, p.id))),

@@ -1,5 +1,6 @@
 export * from './look-types.ts';
 export * from './avatar.ts';
+export * from './figure.ts';
 export * from './stage.ts';
 export * from './hair.ts';
 export * from './fabric.ts';

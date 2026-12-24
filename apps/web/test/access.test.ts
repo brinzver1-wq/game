@@ -18,7 +18,7 @@ beforeAll(async () => {
 describe('shoppers', () => {
   it('need to be signed in', async () => { for (const p of ['/me', '/outfits', `/tryons/${sessionId}`, `/jobs/${jobId}/result`, '/export', '/body/avatar.glb']) expect((await new Browser().app('GET', p)).status, p).toBe(401); });
   it('cannot open anything that belongs to someone else', async () => {
-    for (const [m, p, body] of [['GET', `/tryons/${sessionId}`], ['PATCH', `/tryons/${sessionId}`, { items: [{ productId: 'x' }] }], ['POST', `/tryons/${sessionId}/render`, {}], ['POST', `/tryons/${sessionId}/outfits`, {}], ['POST', `/tryons/${sessionId}/return`], ['GET', `/jobs/${jobId}`], ['GET', `/jobs/${jobId}/result`], ['PATCH', `/outfits/${outfitId}`, { name: 'x' }], ['POST', `/outfits/${outfitId}/open`], ['DELETE', `/outfits/${outfitId}`], ['POST', '/outfits', { sessionId, name: 'x' }]] as const) expect((await ben.app(m, p, body)).status, `${m} ${p}`).toBe(404);
+    for (const [m, p, body] of [['GET', `/tryons/${sessionId}`], ['PATCH', `/tryons/${sessionId}`, { items: [{ productId: 'x' }] }], ['POST', `/tryons/${sessionId}/render`, {}], ['POST', `/tryons/${sessionId}/outfits`, {}], ['POST', `/tryons/${sessionId}/return`], ['DELETE', `/tryons/${sessionId}`], ['GET', `/jobs/${jobId}`], ['GET', `/jobs/${jobId}/result`], ['PATCH', `/outfits/${outfitId}`, { name: 'x' }], ['POST', `/outfits/${outfitId}/open`], ['DELETE', `/outfits/${outfitId}`], ['POST', '/outfits', { sessionId, name: 'x' }]] as const) expect((await ben.app(m, p, body)).status, `${m} ${p}`).toBe(404);
     expect((await ana.app('GET', '/outfits')).body.items).toHaveLength(1);
   });
   it('are protected against requests from other websites', async () => {

@@ -10,7 +10,8 @@ const WORD: Record<Verdict, string> = { 'too-tight': 'Too tight', snug: 'Snug', 
 const LONG: Record<Verdict, string> = { 'too-tight': 'Short', snug: 'Slightly short', good: 'As designed', roomy: 'Slightly long', 'too-loose': 'Long' };
 const WIDE: Record<Verdict, string> = { 'too-tight': 'Narrow', snug: 'Slightly narrow', good: 'As designed', roomy: 'Slightly wide', 'too-loose': 'Wide' };
 const LENGTHS = new Set(['sleeve', 'inseam', 'shoulder']);
-const wordOf = (z: Zone) => (z.key === 'shoulder' ? WIDE : LENGTHS.has(z.key) ? LONG : WORD)[z.verdict];
+/** Lengths and widths need other words than room around the body. */
+export const wordOf = (z: Zone) => (z.key === 'shoulder' ? WIDE : LENGTHS.has(z.key) ? LONG : WORD)[z.verdict];
 
 /** One short word for a size, seen from the person's body. */
 export function sizeWord(r: FitReport | null, label: string): { text: string; best: boolean } {
@@ -42,8 +43,13 @@ export function FitSummary({ report, size, name }: { report: FitReport; size: st
   const n = Math.max(1, Math.min(10, Math.round(report.confidence * 10))), other = report.runnerUp;
   return <p>{size === report.recommended ? <><b>{size} is your best match</b> for this {name}. </> : <><b>We would pick {report.recommended}</b> for you, not {size}. </>}{n >= 10 ? 'It stays the best match even if your measurements are slightly off.' : <>If your measurements are slightly off, it still wins about {n} times out of 10{other ? <>; otherwise {other}</> : null}.</>}</p>;
 }
+/** The difference between garment and body in a few words, such as "6 cm of room". */
+export function easeText(z: Zone): string {
+  const v = Math.round(z.ease); if (LENGTHS.has(z.key)) return v === 0 ? 'spot on' : `${Math.abs(v)} cm ${z.key === 'shoulder' ? (v > 0 ? 'wider' : 'narrower') : v > 0 ? 'longer' : 'shorter'}`;
+  return v < 0 ? `${-v} cm too small` : `${v} cm of room`;
+}
 const AT: Record<string, { at: Callout['at']; side: -1 | 1 }> = { chest: { at: 'bust', side: 1 }, waist: { at: 'waist', side: -1 }, hips: { at: 'hips', side: 1 }, thigh: { at: 'thigh', side: -1 }, shoulder: { at: 'shoulder', side: -1 }, sleeve: { at: 'wrist', side: 1 }, inseam: { at: 'leg', side: 1 } };
 export function calloutsFor(report: FitReport | null, size: string | null): Callout[] {
   const s = report?.sizes.find((q) => q.label === size); if (!s) return [];
-  return s.zones.flatMap((z) => { const a = AT[z.key]; if (!a) return []; const v = Math.round(z.ease); return [{ title: z.label.replace(' length', ''), text: LENGTHS.has(z.key) ? (v === 0 ? 'spot on' : `${Math.abs(v)} cm ${z.key === 'shoulder' ? (v > 0 ? 'wider' : 'narrower') : v > 0 ? 'longer' : 'shorter'}`) : v < 0 ? `${-v} cm too small` : `${v} cm of room`, tone: toneOf(z.verdict), ...a }]; });
+  return s.zones.flatMap((z) => { const a = AT[z.key]; if (!a) return []; return [{ title: z.label.replace(' length', ''), text: easeText(z), tone: toneOf(z.verdict), ...a }]; });
 }

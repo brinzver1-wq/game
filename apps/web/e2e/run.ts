@@ -1,6 +1,7 @@
 /** Walks through BODY ID the way people do, in a real browser, against the running app and both demo shops.
  *  npm run test:e2e            uses the app on localhost:3000, or starts one with an empty database
  *  npm run test:e2e -- shop    runs only the journeys whose name contains "shop"
+ *  E2E_DOMAIN=try.example.com npm run test:e2e    checks a server set up as in docs/07-hosting.md
  *  Pictures of failures are written to .data/e2e/. */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -11,7 +12,8 @@ import path from 'node:path';
 import type { Browser, BrowserContextOptions, Page } from 'playwright';
 import { fileFrom, whereTo } from '../../mobile/src/links.ts';
 
-const root = path.resolve(import.meta.dirname, '../../..'), shots = path.join(root, '.data', 'e2e'), APP = 'http://localhost:3000', NORRVIK = 'http://localhost:4001', KIOSK = 'http://localhost:4002';
+const root = path.resolve(import.meta.dirname, '../../..'), shots = path.join(root, '.data', 'e2e'), DOMAIN = process.env.E2E_DOMAIN;
+const [APP, NORRVIK, KIOSK] = DOMAIN ? [`https://${DOMAIN}`, `https://norrvik.${DOMAIN}`, `https://kiosk.${DOMAIN}`] : ['http://localhost:3000', 'http://localhost:4001', 'http://localhost:4002'];
 mkdirSync(shots, { recursive: true });
 let launch: typeof import('playwright').chromium.launch;
 try { const { chromium } = createRequire(import.meta.url)('playwright') as typeof import('playwright'); launch = chromium.launch.bind(chromium); } catch { console.error('Playwright is missing. Run: npm install && npx playwright install chromium'); process.exit(1); }
@@ -26,7 +28,8 @@ async function stocked() {
   }
 }
 async function start() {
-  if (await healthy()) return console.log('Using the app that is already running.\n');
+  if (await healthy()) return console.log(`Using the app that is already running at ${APP}.\n`);
+  if (DOMAIN) throw new Error(`${APP} or one of its two demo shops does not answer.`);
   data = mkdtempSync(path.join(tmpdir(), 'bodyid-e2e-')); console.log('Starting the app with an empty database …\n');
   app = spawn(process.execPath, [path.join(root, 'scripts/run.mjs'), 'dev'], { env: { ...process.env, BODYID_DATA_DIR: data }, stdio: 'ignore' });
   for (let i = 0; i < 90; i++) { await new Promise((r) => setTimeout(r, 1000)); if (await healthy()) return; }
@@ -82,7 +85,13 @@ const journeys: Record<string, { options: BrowserContextOptions; run: (v: Visito
     await v.step('saves the look', async () => { const p = v.page; await p.waitForTimeout(1200); await p.getByRole('button', { name: 'Save look' }).first().click(); const d = p.getByRole('dialog'); await d.getByLabel('Name').fill('Sunday'); await d.getByRole('button', { name: 'Save look' }).click(); await p.getByText('Saved to your looks').waitFor(); });
     await v.step('returns to the product page with the chosen size', async () => { const p = v.page; await p.getByRole('button', { name: /Back to Norrvik/ }).click(); await p.waitForURL(`${NORRVIK}/p/**`); await p.getByText('Size L is selected').waitFor(); expect(!p.url().includes('bodyid='), 'the one-time token stays in the address'); });
     await v.step('tries something at Kiosk 66 without a new body', async () => { const p = v.page; await p.goto(KIOSK); await p.getByRole('link', { name: /Corner hoodie/ }).first().click(); await p.waitForURL('**/p/**'); await v.press(/try it on with body id/i); await v.page.waitForURL('**/try/**', { timeout: 30_000 }); await v.page.getByRole('heading', { level: 1, name: /Corner hoodie/ }).waitFor(); await dressed(v.page); const b = await body(v.page); expect(b.version === version, 'the body was replaced'); });
-    await v.step('finds the look, both shops and the try-ons again', async () => { const p = v.page; await p.goto(`${APP}/looks`); await p.getByText('Sunday').waitFor(); await p.goto(`${APP}/home`); await p.getByText('Recently tried on').waitFor(); await p.locator('.line-link', { hasText: 'Norrvik' }).waitFor(); await p.locator('.line-link', { hasText: 'Kiosk 66' }).waitFor(); });
+    await v.step('compares the pieces of both shops on the same body', async () => {
+      const p = v.page; await p.getByRole('link', { name: 'Compare with another piece' }).click(); await p.waitForURL('**/compare?**'); const heads = p.locator('.versus-table thead th'), quiet = () => p.waitForFunction(() => document.querySelector('.versus [data-ready]') && !document.querySelector('.versus-names .spin'), undefined, { timeout: 60_000 });
+      expect(/Kiosk 66.*Corner hoodie/s.test(await heads.nth(0).innerText()) && /Norrvik.*Everyday tee/s.test(await heads.nth(1).innerText()), 'the two pieces are not next to each other'); await quiet(); expect(new URL(p.url()).searchParams.get('b') === first.split('/').pop(), 'the address does not name both try-ons');
+      const sizes = p.getByRole('radiogroup', { name: 'Size of Corner hoodie, left' }), next = sizes.locator('[aria-checked=false]').first(), size = await next.locator('b').innerText(); await next.click(); await quiet(); await sizes.locator('[aria-checked=true]', { hasText: size }).waitFor(); expect(!(await p.locator('.versus .notice.bad').count()), 'a try-on could not be shown');
+      await p.getByRole('button', { name: 'Change Everyday tee' }).click(); await p.getByRole('dialog').getByRole('button', { name: /Corner hoodie in/ }).click(); await p.waitForFunction(() => [...document.querySelectorAll('.versus-table thead b')].every((b) => b.textContent === 'Corner hoodie')); await quiet();
+    });
+    await v.step('finds the look, both shops and the try-ons again', async () => { const p = v.page; await p.goto(`${APP}/looks`); await p.getByText('Sunday').waitFor(); const tried = p.locator('#tried li'), all = await tried.count(); expect(all >= 3 && (await tried.filter({ hasText: 'Everyday tee' }).count()) === 1, 'a try-on is missing from the list'); await p.getByRole('button', { name: 'Remove Corner hoodie from the list' }).first().click(); await p.getByText('Corner hoodie removed from the list').waitFor(); expect((await tried.count()) === all - 1, 'the try-on is still listed'); await p.goto(`${APP}/home`); await p.getByText('Recently tried on').waitFor(); await p.locator('.line-link', { hasText: 'Norrvik' }).waitFor(); await p.locator('.line-link', { hasText: 'Kiosk 66' }).waitFor(); });
     await v.step('still has everything after logging out and in', async () => { const p = v.page; await p.goto(`${APP}/settings`); await p.getByRole('button', { name: 'Log out' }).click(); await p.waitForURL(`${APP}/`); await p.goto(`${APP}/home`); await p.waitForURL('**/login**'); await p.getByLabel('Email address').fill(email); await p.getByLabel('Password').fill(PASSWORD); await p.getByRole('button', { name: 'Log in' }).click(); await p.waitForURL('**/home'); expect((await body(p)).version === version, 'the body is gone'); });
     await v.step('is the only one who can open the try-on', async () => { const other = await browser.newContext(); try { const p = await other.newPage(); await p.goto(`${APP}/demo`); await p.getByRole('button', { name: /Theo/ }).click(); await p.waitForURL('**/home'); const r = await p.goto(first); expect(r!.status() === 404, `a stranger got ${r!.status()}`); } finally { await other.close(); } });
   } },
@@ -113,7 +122,7 @@ const journeys: Record<string, { options: BrowserContextOptions; run: (v: Visito
     await v.step('borrows a demo body', async (p) => { await p.goto(APP); await p.getByRole('link', { name: 'Explore the demo' }).first().click(); await p.waitForURL('**/demo'); await p.getByRole('button', { name: /Mara/ }).click(); await p.waitForURL('**/home'); await p.getByRole('heading', { name: 'Demo body' }).waitFor(); });
     await v.step('tries on a product from the shop list', async (p) => { await p.goto(`${APP}/discover`); await p.getByPlaceholder('Search by name or colour').fill('jean'); await p.locator('.products button, .products a').first().click(); await p.waitForURL('**/try/**'); await dressed(p); });
     await v.step('is told that photos need an account', async (p) => { await p.getByRole('radio', { name: 'Photo' }).click(); await p.getByText(/account/i).first().waitFor(); });
-    await v.step('sees every page without layout problems', async (p) => { for (const u of ['/home', '/discover', '/looks', '/wardrobe', '/add', '/body', '/settings', '/privacy', '/business', '/business/docs', '/business/ret_demo_norrvik', '/business/ret_demo_norrvik?tab=products', '/business/ret_demo_norrvik?tab=setup', '/login', '/signup', '/forgot']) { await p.goto(APP + u); await p.getByRole('heading').first().waitFor(); const w = await p.evaluate(() => document.documentElement.scrollWidth); expect(w <= 361, `${u} is ${w} px wide`); } });
+    await v.step('sees every page without layout problems', async (p) => { for (const u of ['/home', '/discover', '/looks', '/compare', '/wardrobe', '/add', '/body', '/settings', '/privacy', '/business', '/business/docs', '/business/ret_demo_norrvik', '/business/ret_demo_norrvik?tab=products', '/business/ret_demo_norrvik?tab=setup', '/login', '/signup', '/forgot']) { await p.goto(APP + u); await p.getByRole('heading').first().waitFor(); const w = await p.evaluate(() => document.documentElement.scrollWidth); expect(w <= 361, `${u} is ${w} px wide`); } });
     await v.step('ends the demo and leaves nothing behind', async (p) => { await p.goto(`${APP}/settings`); await p.getByRole('button', { name: 'End the demo now' }).click(); await p.getByRole('dialog').getByRole('button', { name: 'End the demo' }).click(); await p.waitForURL(`${APP}/`); expect((await p.request.get(`${APP}/api/app/me`)).status() === 401, 'the session still works'); });
   } },
   'a new shop joins': { options: DESK, run: async (v) => {

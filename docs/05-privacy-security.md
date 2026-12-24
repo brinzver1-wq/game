@@ -11,7 +11,8 @@ GDPR or any other law.** The open points at the end need a data protection lawye
 | Height, weight, measurements, body shape, skin, hair and eye colour | Database | Until the body or account is deleted |
 | Front and side photo for a scan | Encrypted file | Deleted right after measuring, 24 hours at most |
 | Photo for try-on pictures, and the pictures made from it | Encrypted file | 30 days at most. The pictures go when the photo goes |
-| 3D results | Encrypted file | 90 days |
+| 3D results | Encrypted file | 90 days, or until the try-on is removed from the list |
+| List of products a person tried on, with size and colour | Database | Until they remove an entry or delete the account |
 | Looks, wardrobe, products a person added | Database, pictures as encrypted files | Until deleted |
 | One press on a shop button | Database | 30 days |
 | Shop statistics, without any link to a person | Database | 400 days |
@@ -74,8 +75,8 @@ Access between people, shops and guests is tested in `apps/web/test/access.test.
 
 ## What a person can do alone
 
-Download everything (one file, plus the avatar as a 3D file), correct measurements, withdraw a permission, delete the
-body, delete the account. Deletion is immediate in the database and the file storage.
+Download everything (one file, plus the avatar as a 3D file), correct measurements, withdraw a permission, remove a single
+try-on, delete the body, delete the account. Deletion is immediate in the database and the file storage.
 
 ## Adults only
 
@@ -98,6 +99,6 @@ Technical:
 - [ ] Connect a mail service. Without it nobody can recover a password, and email addresses are not confirmed
 - [ ] Two-factor login, at least for people who manage shops
 - [ ] Replacing the encryption key. Today a new key makes old files unreadable
-- [ ] Backups: keep them short, because deleted data lives on in them
+- [ ] Backups: `deploy/backup.sh` keeps 14 days. Deleted data lives on in them, so the privacy notice has to say it
 - [ ] An outside security test. So far only the automated tests above were run
 - [ ] A plan for data breaches (72 hours to report under GDPR)

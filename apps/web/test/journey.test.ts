@@ -2,6 +2,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { readGlb } from '@bodyid/engine';
 import { seedDemoStores } from '../src/server/demo.ts';
+import { partnerFor } from '../src/server/services/tryon.ts';
 import { BODY, Browser, HOODIE, JEANS, KIOSK, NORRVIK, PUBLIC, retailer, SECRET, SHOES, TEE, waitForJob, widget } from './helpers.ts';
 
 beforeAll(async () => {
@@ -63,6 +64,17 @@ describe('main journey', () => {
     const { body: s } = await me.app('GET', `/tryons/${next.split('/').pop()}`); expect(s.store.name).toBe('Kiosk 66'); expect(s.items[0].report.basis).toBe('body-chart'); expect(s.items[0].size).toBe('1');
     expect((await me.app('GET', '/me')).body.body.version).toBe(1); expect((await me.app('GET', '/stores')).body.items.filter((x: { connectedAt: string | null }) => x.connectedAt)).toHaveLength(2);
     expect((await waitForJob(me, (await me.app('POST', `/tryons/${s.id}/render`, {})).body.id)).status).toBe('completed');
+  });
+
+  it('keeps every try-on, finds the pair worth comparing and forgets one on request', async () => {
+    const list = (await me.app('GET', '/tryons')).body; expect(list.more).toBe(false); expect(list.items.map((r: { store: string }) => r.store)).toEqual(['Kiosk 66', 'Norrvik']);
+    const [kiosk, norrvik] = list.items, older = (await me.app('GET', `/tryons?before=${encodeURIComponent(kiosk.updatedAt)}`)).body.items; expect(older.map((r: { id: string }) => r.id)).toEqual([norrvik.id]); expect((await me.app('GET', '/tryons?before=yesterday')).status).toBe(400);
+    // Two hoodies are equally close to the T-shirt, so the one tried on last is offered. The hoodie itself is compared with the T-shirt, not with its twin.
+    const twin = (await me.app('POST', '/tryons', { productId: (await me.app('GET', '/products?q=hood')).body.items[0].id, size: '2' })).body, view = (await me.app('GET', `/tryons/${norrvik.id}`)).body, all = (await me.app('GET', '/tryons')).body.items;
+    expect(partnerFor(view, all)).toBe(twin.id); expect(partnerFor(twin, all)).toBe(norrvik.id);
+    const job = (await me.app('POST', `/tryons/${twin.id}/render`, {})).body; expect((await waitForJob(me, job.id)).status).toBe('completed');
+    expect((await me.app('DELETE', `/tryons/${twin.id}`)).status).toBe(200); expect((await me.app('GET', `/tryons/${twin.id}`)).status).toBe(404); expect((await me.app('GET', `/jobs/${job.id}/result`)).status).toBe(404); expect((await me.app('GET', '/tryons')).body.items).toHaveLength(2);
+    expect((await me.app('GET', '/outfits')).body.items).toHaveLength(1); // saved looks stay
   });
 
   it('shows the shop numbers, not people', async () => {

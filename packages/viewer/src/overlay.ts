@@ -5,11 +5,15 @@ import type { BodyMesh } from '@bodyid/engine/body/model';
 export type Tone = 'tight' | 'good' | 'loose';
 export interface Callout { title: string; text: string; tone: Tone; at: LoopName | 'shoulder' | 'wrist' | 'leg'; side: -1 | 1 }
 export interface View {
-  w: number; h: number; dpr: number;
+  /** Left edge and size of the picture of one body. */
+  x: number; w: number; h: number; dpr: number;
   /** Pixels per centimetre at the avatar. */
   scale: number;
   project(x: number, y: number, z: number): [number, number];
-  yaw: number; lift: number; body: BodyMesh | null; insets: { top: number; right: number; bottom: number; left: number };
+  yaw: number; lift: number;
+  /** Height of the tape line in cm, or null. */
+  line: number | null;
+  body: BodyMesh | null; insets: { top: number; right: number; bottom: number; left: number };
 }
 export const TONE: Record<Tone, string> = { tight: '#d9622a', good: '#8d9291', loose: '#2f7fb6' };
 const INK = '22,24,26', TAPE = '#f2c200';
@@ -17,22 +21,23 @@ const INK = '22,24,26', TAPE = '#f2c200';
 export class Overlay {
   readonly canvas = document.createElement('canvas');
   ruler = false;
-  /** Height of the sweep line in cm, or null. */
-  sweep: number | null = null;
   callouts: Callout[] = [];
   calloutAlpha = 0;
   font = "'Archivo Variable', Archivo, system-ui, sans-serif";
   constructor() { this.canvas.setAttribute('aria-hidden', 'true'); Object.assign(this.canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', pointerEvents: 'none' }); }
 
-  draw(v: View) {
-    const c = this.canvas, W = Math.round(v.w * v.dpr), H = Math.round(v.h * v.dpr); if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
-    const g = c.getContext('2d')!; g.setTransform(v.dpr, 0, 0, v.dpr, 0, 0); g.clearRect(0, 0, v.w, v.h);
-    if (this.ruler && v.body) this.drawRuler(g, v);
-    if (this.sweep !== null) { const [, y] = v.project(0, this.sweep, 0); g.fillStyle = TAPE; g.fillRect(v.insets.left, y - 1.25, v.w - v.insets.left - v.insets.right, 2.5); }
-    if (this.calloutAlpha > 0.01 && v.body) this.drawCallouts(g, v);
+  /** Draws over one body, or over two next to each other. */
+  draw(views: View[]) {
+    const { h, dpr } = views[0], w = views.reduce((n, v) => n + v.w, 0), c = this.canvas, W = Math.round(w * dpr), H = Math.round(h * dpr); if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+    const g = c.getContext('2d')!; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    for (const v of views) {
+      if (this.ruler && v.body && !v.x) this.drawRuler(g, v); // two bodies share one floor and one height
+      if (v.line !== null) { const [, y] = v.project(0, v.line, 0); g.fillStyle = TAPE; g.fillRect(v.x + v.insets.left, y - 1.25, v.w - v.insets.left - v.insets.right, 2.5); }
+      if (this.calloutAlpha > 0.01 && v.body) this.drawCallouts(g, v);
+    }
   }
   private drawRuler(g: CanvasRenderingContext2D, v: View) {
-    const x0 = v.insets.left, px = v.scale, fine = px > 6.5 ? 1 : px > 1.9 ? 5 : 10, label = px > 5 ? 10 : 50, top = v.body!.height + v.lift;
+    const x0 = v.x + v.insets.left, px = v.scale, fine = px > 6.5 ? 1 : px > 1.9 ? 5 : 10, label = v.w < 260 ? 1e3 : px > 5 ? 10 : 50, top = v.body!.height + v.lift;
     g.font = `500 12px ${this.font}`; g.textBaseline = 'middle'; g.textAlign = 'left';
     for (let cm = 0; cm <= 230; cm += fine) {
       const [, y] = v.project(0, cm, 0); if (y < v.insets.top - 2 || y > v.h - v.insets.bottom + 2) continue;
@@ -62,7 +67,7 @@ export class Overlay {
     for (const side of [-1, 1] as const) {
       const list = this.callouts.filter((c) => c.side === side).map((c) => ({ c, p: this.anchor(v, c), y: 0 })).filter(({ p }) => p[1] > v.insets.top + 8 && p[1] < v.h - v.insets.bottom - 8).sort((a, b) => a.p[1] - b.p[1]);
       let y = v.insets.top + 14; for (const i of list) { i.y = Math.max(i.p[1], y); y = i.y + 46; }
-      const edge = side < 0 ? v.insets.left + (this.ruler ? 50 : 14) : v.w - v.insets.right - 14;
+      const edge = v.x + (side < 0 ? v.insets.left + (this.ruler ? 50 : 14) : v.w - v.insets.right - 14);
       for (const { c, p, y: ly } of list) {
         g.font = `600 13px ${this.font}`; const w1 = g.measureText(c.title).width; g.font = `500 13px ${this.font}`; const w = Math.max(w1, g.measureText(c.text).width) + 14, x = side < 0 ? edge : edge - w, from = side < 0 ? x + w : x;
         g.strokeStyle = `rgba(${INK},.55)`; g.lineWidth = 1; g.beginPath(); g.moveTo(p[0], p[1]); if (side < 0 ? from < p[0] - 6 : from > p[0] + 6) { g.lineTo(from + side * -6, ly); g.lineTo(from, ly); } g.stroke();

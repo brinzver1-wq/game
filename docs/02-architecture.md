@@ -65,6 +65,9 @@ Neither address contains personal data. The database stores only hashes of the t
    the skin. The viewer uses them for the fit map.
 5. **Colour and details** are painted in the browser, so changing the colour needs no new simulation.
 
+**Comparing** two pieces shows the same body twice in one picture, with one camera. It reuses the stored results, so pieces
+that were tried on before appear at once.
+
 The **size advice** does not depend on the picture. It compares size chart and body zone by zone, then varies both within
 their uncertainty. "Wins about 6 times out of 10" is the share of those variations in which the same size wins.
 
@@ -107,7 +110,7 @@ provider of a kind is used. Body scans have the same structure in `providers/bod
 | `product` | From a shop, or added by one shopper and visible only to them |
 | `handoff` | One press on the button |
 | `connected_store` | Shops a person has used |
-| `try_on_session`, `try_on_job` | What someone is wearing, and each result made for it |
+| `try_on_session`, `try_on_job` | One entry per product someone opened (the “Tried on” list) with its outfit, and each result made for it |
 | `outfit_recommendation`, `saved_outfit`, `wardrobe_item` | Suggestions, saved looks, owned pieces |
 | `event` | Shop statistics. Has no user id by design |
 
@@ -134,6 +137,7 @@ These rules are covered by `apps/web/test/access.test.ts`.
 | Photo try-on is a second, clearly separated mode | It shows style, not fit |
 | One web app plus a thin phone app | One code base to maintain for one person. The phone app adds links, camera and sharing |
 | Embedded Postgres for development | `npm run dev` works without installing a database. The same tests also run on a real server |
+| One server with Docker for the first version | Cheap, everything in one place, easy to move. See [hosting](07-hosting.md) |
 | Rule-based outfit suggestions | Every suggestion has a reason and a real product. A language model can be added later |
 
 ## Known limits

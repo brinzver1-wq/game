@@ -1,7 +1,7 @@
 /** Try-on sessions: which pieces are worn in which size, how they fit, and the rendering jobs behind them. */
 import 'server-only';
 import { CATEGORY, cutFor, fitReport, type FitReport, type GarmentInput, type ShoeSpec } from '@bodyid/engine';
-import { and, desc, eq, gt, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, lt } from 'drizzle-orm';
 import { z } from 'zod';
 import { id, sha256 } from '../crypto.ts';
 import { db, t } from '../db/client.ts';
@@ -92,9 +92,24 @@ export async function sessionView(userId: string, s: Session) {
 }
 export type SessionView = Awaited<ReturnType<typeof sessionView>>;
 
-export async function recentSessions(userId: string, max = 8) {
-  const rows = await (await db()).query.tryOnSession.findMany({ where: eq(t.tryOnSession.userId, userId), orderBy: [desc(t.tryOnSession.updatedAt)], limit: max, with: { product: true, retailer: { columns: { name: true, demo: true } } } });
-  return rows.map((s) => { const main = s.items.find((i) => i.source === 'selected'), c = colourOf(s.product, main?.colour); return { id: s.id, name: s.product.name, brand: s.product.brand, image: c.image ?? s.product.images[0] ?? null, hex: c.hex, colour: c.name, size: main?.size ?? null, pieces: s.items.length, store: s.retailer?.name ?? null, updatedAt: s.updatedAt.toISOString() }; });
+/** What someone tried on, latest first. `before` continues an earlier list. */
+export async function recentSessions(userId: string, max = 8, before?: Date) {
+  const rows = await (await db()).query.tryOnSession.findMany({ where: and(eq(t.tryOnSession.userId, userId), before && lt(t.tryOnSession.updatedAt, before)), orderBy: [desc(t.tryOnSession.updatedAt)], limit: max, with: { product: true, retailer: { columns: { name: true, demo: true } } } });
+  return rows.map((s) => { const main = s.items.find((i) => i.source === 'selected'), c = colourOf(s.product, main?.colour); return { id: s.id, productId: s.productId, name: s.product.name, brand: s.product.brand, category: s.product.category, slot: CATEGORY[s.product.category].slot, image: c.image ?? s.product.images[0] ?? null, hex: c.hex, colour: c.name, size: main?.size ?? null, pieces: s.items.length, store: s.retailer?.name ?? null, updatedAt: s.updatedAt.toISOString() }; });
+}
+export type TriedView = Awaited<ReturnType<typeof recentSessions>>[number];
+export const TRIED_PAGE = 24;
+/** One page of everything someone tried on. */
+export async function triedOn(userId: string, before?: Date) { const list = await recentSessions(userId, TRIED_PAGE + 1, before); return { items: list.slice(0, TRIED_PAGE), more: list.length > TRIED_PAGE }; }
+/** The try-on that is most useful next to this one: the same kind of piece, if possible from another shop, else the latest other one. */
+export function partnerFor(s: SessionView, recent: TriedView[]): string | null {
+  const p = s.items.find((i) => i.source === 'selected')!.product, points = (r: TriedView) => (r.category === p.category ? 4 : 0) + (r.slot === p.slot ? 2 : 0) + (r.store !== (s.store?.name ?? null) ? 1 : 0);
+  return recent.filter((r) => r.productId !== s.productId).sort((a, b) => points(b) - points(a))[0]?.id ?? null;
+}
+/** Takes one try-on out of the history, together with everything that was rendered for it. Saved looks stay. */
+export async function forgetSession(userId: string, sessionId: string): Promise<void> {
+  const d = await db(), s = await sessionFor(userId, sessionId), jobs = await d.delete(t.tryOnJob).where(eq(t.tryOnJob.sessionId, s.id)).returning({ key: t.tryOnJob.resultKey });
+  await d.delete(t.tryOnSession).where(eq(t.tryOnSession.id, s.id)); await Promise.all(jobs.map((j) => j.key && files.remove(j.key)));
 }
 
 // ------------------------------------------------------------------ rendering
