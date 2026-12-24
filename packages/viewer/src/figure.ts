@@ -36,6 +36,7 @@ export class Figure {
   wear(next: LookView | null, fit: number, animate: boolean) {
     this.wait(false); this.leaving?.dispose(); this.leaving = this.look; this.look = next;
     if (next) { next.clip([this.stay]); next.setFit(fit); this.group.add(next.group); } this.leaving?.clip([this.go]);
+    this.base(-1e3);
     // Skin that either look covers stays pulled in until the change is over.
     const a = this.leaving?.hidden, b = next?.hidden, both = a && b ? a.map((v, i) => v | b[i]) : a ?? b;
     if (this.body) this.avatar.setBody(this.body, both, { hair: false });
@@ -45,12 +46,15 @@ export class Figure {
   settle() {
     this.sweep = 1; this.leaving?.dispose(); this.leaving = null; this.stay.constant = NEVER; this.line = null;
     if (this.body) this.avatar.setBody(this.body, this.look?.hidden, { hair: false });
+    this.base();
   }
+  /** Fits the base layer to the clothes: long where they leave the legs free, so nobody stands there half dressed, and out of sight in a V-neck. */
+  private base(line?: number) { const long = (l: LookView | null) => !!l && !l.legs, now = long(this.look); const neck = this.look?.neckline ?? null; if (line === undefined) { this.avatar.longLayer(now); this.avatar.neckline(neck); } else { this.avatar.longLayer(now, long(this.leaving), line - this.lift); this.avatar.neckline(neck, this.leaving?.neckline ?? null); } }
   /** Moves the tape line on. Returns whether the clothes look different now. */
   step(now: number, dt: number, top: number): boolean {
     if (this.travelling) this.line = top * (0.5 - 0.44 * Math.cos(now / 900));
     if (!this.changing) return false;
-    this.sweep = Math.min(1, this.sweep + dt / 1.05); const y = -2 + (top + 4) * ease(this.sweep); this.stay.constant = y; this.go.constant = -y; this.line = y;
+    this.sweep = Math.min(1, this.sweep + dt / 1.05); const y = -2 + (top + 4) * ease(this.sweep); this.stay.constant = y; this.go.constant = -y; this.line = y; this.base(y);
     if (this.sweep === 1) this.settle(); return true;
   }
 }

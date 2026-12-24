@@ -1,20 +1,32 @@
 import * as THREE from 'three';
 import { decodeHidden, readGlb, smoothNormals, type FabricName, type GarmentExtras, type GarmentLook, type LookExtras } from '@bodyid/engine';
 import { paintAtlas, QUILT } from './atlas.ts';
+import { NECK } from './avatar.ts';
 import { garmentMaterial, type GarmentMaterial, type ViewMode } from './fabric.ts';
 
-export interface WornItem { id: string; look: GarmentLook; fabric: FabricName; shoe?: { upper: string; sole?: string; laces?: string; leather?: boolean } }
+export interface WornItem { id: string; look: GarmentLook; fabric: FabricName; /** Trousers, shorts, skirts and dresses: the legs belong to this piece. */ legs?: boolean; shoe?: { upper: string; sole?: string; laces?: string; leather?: boolean } }
+
+/** Highest point of the front at every centimetre from the middle: the V of a V-neck, the curve of a round one. */
+function necklineOf(m: { pos: Float32Array; fit?: Uint8Array }, front: number): number[] {
+  const y = new Array<number>(NECK).fill(-Infinity);
+  for (let i = 0; i < m.pos.length / 3; i++) if (m.fit![i * 4 + 2] === front) { const x = Math.abs(m.pos[i * 3]); for (let k = Math.max(0, Math.ceil(x - 0.9)); k <= Math.min(NECK - 1, x + 0.9); k++) y[k] = Math.max(y[k], m.pos[i * 3 + 1]); }
+  return y;
+}
 
 /** The clothes of one finished try-on, built from the GLB the server returns plus the look of each product. */
 export class LookView {
   readonly group = new THREE.Group();
   sole = 0;
+  /** One of the pieces is made for the legs. */
+  legs = false;
+  /** Height of the front neckline at every centimetre from the middle. Null when nothing closes over the chest. */
+  neckline: number[] | null = null;
   hidden: Uint8Array | undefined;
   private readonly mats: GarmentMaterial[] = [];
   private readonly trash: { dispose(): void }[] = [];
   static async load(file: ArrayBuffer, items: WornItem[], verts: number, o: { resolution?: number; anisotropy?: number } = {}): Promise<LookView> {
     const v = new LookView(), { meshes, extras } = readGlb(file), e = extras as unknown as LookExtras, size = o.resolution ?? 1536;
-    v.sole = e.sole; v.hidden = decodeHidden(e.hidden, verts);
+    v.sole = e.sole; v.hidden = decodeHidden(e.hidden, verts); v.legs = items.some((i) => i.legs);
     for (const m of meshes) {
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(m.normal, 3)); g.setIndex(new THREE.BufferAttribute(m.index, 1)); v.trash.push(g);
       if (m.name.startsWith('shoes:')) {
@@ -23,7 +35,8 @@ export class LookView {
         const mesh = new THREE.Mesh(g, mat); mesh.castShadow = mesh.receiveShadow = true; v.group.add(mesh); continue;
       }
       const item = items.find((i) => i.id === m.name); if (!item) continue;
-      const { panels } = m.extras as unknown as GarmentExtras, n = m.pos.length / 3;
+      const { panels } = m.extras as unknown as GarmentExtras, n = m.pos.length / 3, closed = panels.findIndex((p) => p.name === 'front' && p.edges.some((e) => e.seam === 'shL')); // a front with shoulder seams, so not a skirt
+      if (closed >= 0) v.neckline = necklineOf(m, closed);
       if (item.look.details?.includes('quilted')) {
         // Padding: every chamber between two seams bulges outwards.
         const P = m.pos, N = m.normal, puffed = new Float32Array(P);

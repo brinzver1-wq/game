@@ -14,21 +14,30 @@ float vnoise(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
             mix(mix(h31(i+vec3(0,0,1)),h31(i+vec3(1,0,1)),f.x),mix(h31(i+vec3(0,1,1)),h31(i+vec3(1,1,1)),f.x),f.y),f.z); }
 `;
 
+/** Points of a neckline, one per centimetre from the middle. */
+export const NECK = 13;
 /** Skin with a painted base layer. The avatar is never rendered undressed. */
 export function makeSkinMaterial(tex: AvatarTextures, look: AvatarLook) {
   const uniforms = {
     uSkinMasks: { value: tex.skinMasks }, uLayerMask: { value: tex.layerMask },
     uSkin: { value: new THREE.Color(look.skin) }, uBrow: { value: new THREE.Color(look.hair) }, uLayer: { value: new THREE.Color('#d9d8d3') },
+    /** Long base layer below and above the tape line, height of that line, and where the long legs end. */
+    uLong: { value: new THREE.Vector4(0, 0, 0, 8) },
+    /** Neckline of the clothes below and above that line. The base layer ends there, so it does not show in a V-neck. */
+    uNeck: { value: new Float32Array(NECK * 2).fill(1e3) },
   };
   const m = new THREE.MeshPhysicalMaterial({ roughness: 0.56, sheen: 0.22, sheenRoughness: 0.5, sheenColor: new THREE.Color('#ffc2ac'), specularIntensity: 0.5 });
   m.defines = { ...m.defines, USE_UV: '' };
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uniforms);
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float scalp; varying float vScalp; varying vec3 vObj;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj=position; vScalp=scalp;');
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float scalp,leg; varying float vScalp,vLeg; varying vec3 vObj;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj=position; vScalp=scalp; vLeg=leg;');
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying float vScalp; varying vec3 vObj; uniform sampler2D uSkinMasks,uLayerMask; uniform vec3 uSkin,uBrow,uLayer; float gLayer;\n${NOISE}`)
+      .replace('#include <common>', `#include <common>\nvarying float vScalp,vLeg; varying vec3 vObj; uniform sampler2D uSkinMasks,uLayerMask; uniform vec3 uSkin,uBrow,uLayer; uniform vec4 uLong; uniform float uNeck[${NECK * 2}]; float gLayer;\n${NOISE}`)
       .replace('#include <map_fragment>', /* glsl */ `
-        vec3 sm=texture2D(uSkinMasks,vUv).rgb, lm=texture2D(uLayerMask,vUv).rgb; gLayer=lm.r;
+        vec3 sm=texture2D(uSkinMasks,vUv).rgb, lm=texture2D(uLayerMask,vUv).rgb;
+        float hem=vObj.y-uLong.w, lng=(vObj.y<uLong.z?uLong.x:uLong.y)*smoothstep(.4,.6,vLeg)*smoothstep(-.08,.08,hem);
+        float ax=min(abs(vObj.x),${NECK - 1}.-.01); int nk=int(ax)+(vObj.y<uLong.z?0:${NECK});
+        gLayer=max(lm.r*(1.-smoothstep(-.06,.06,vObj.y-mix(uNeck[nk],uNeck[nk+1],fract(ax)))),lng); lm.g=max(lm.g*(1.-lng),lng*smoothstep(.12,.03,abs(hem-.9)));
         vec3 skin=uSkin; float lum=dot(skin,vec3(.3,.59,.11)); skin=mix(vec3(lum),skin,.84);
         float mott=vnoise(vObj*.55)*.6+vnoise(vObj*2.3)*.4;
         skin*=mix(vec3(.955,.94,.935),vec3(1.035,1.03,1.02),mott);
@@ -64,6 +73,13 @@ function eyeMaterial(color: string) {
   return Object.assign(m, { look: uniforms });
 }
 
+/** How much each point of the skin belongs to a leg, 0 to 1. */
+function legWeight(asset: BodyAsset) {
+  const leg = asset.joints.map((j) => /^(thigh|calf|foot|ball)/.test(j.name)), w = new Float32Array(asset.render.n);
+  for (let i = 0; i < w.length; i++) { const v = asset.render.vert[i] * 4; let on = 0, all = 0; for (let k = 0; k < 4; k++) { all += asset.skinW[v + k]; if (leg[asset.skinIdx[v + k]]) on += asset.skinW[v + k]; } w[i] = all && on / all; }
+  return w;
+}
+
 /** Three.js object for a body. Geometry can be updated in place while sliders move. */
 export class AvatarView {
   readonly group = new THREE.Group();
@@ -82,6 +98,7 @@ export class AvatarView {
     g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(asset.render.n * 3), 3));
     g.setAttribute('uv', new THREE.BufferAttribute(asset.render.uv, 2));
     g.setAttribute('scalp', new THREE.BufferAttribute(new Float32Array(asset.render.n), 1));
+    g.setAttribute('leg', new THREE.BufferAttribute(legWeight(asset), 1));
     g.setIndex(new THREE.BufferAttribute(asset.render.tri, 1));
     this.body = new THREE.Mesh(g, makeSkinMaterial(tex, look));
     this.body.castShadow = this.body.receiveShadow = true;
@@ -90,6 +107,13 @@ export class AvatarView {
     for (let i = 0; i < 2; i++) this.eyes.push(new THREE.Mesh(new THREE.SphereGeometry(1, 32, 24), this.eyeMat));
     this.hair = new HairView(asset); this.hair.setColour(look.hair);
     this.group.add(this.body, ...this.eyes, this.hair.mesh);
+  }
+  /** The base layer reaches the ankles where nothing else covers the legs. `line`: below it the first value counts, above it the second one. */
+  longLayer(below: boolean, above = below, line = 0) { const u = this.body.material.look.uLong.value; u.set(+below, +above, line, u.w); }
+  /** Ends the base layer at the neckline of the clothes, but never below the upper chest. */
+  neckline(below: number[] | null, above = below) {
+    const u = this.body.material.look.uNeck.value, chest = this.current?.loops.bust, least = chest ? Math.max(...Array.from(chest).filter((_, i) => i % 3 === 1)) + 3.5 : 1e3;
+    [below, above].forEach((n, i) => { for (let k = 0; k < NECK; k++) u[i * NECK + k] = n ? Math.max(least, n[k] - 3) : 1e3; });
   }
   setLook(look: AvatarLook) {
     this.body.material.look.uSkin.value.set(look.skin);
@@ -103,7 +127,7 @@ export class AvatarView {
   /** Rebuilds the hair. Separate from `setBody`, because it is too slow to run on every slider step. */
   restyle() { if (this.current && this.scalp) this.hair.build(this.current, this.look.hairStyle, this.scalp); }
   setBody(b: BodyMesh, hidden?: Uint8Array, o: { hair?: boolean } = {}) {
-    this.current = b;
+    this.current = b; this.body.material.look.uLong.value.w = b.joints.foot_l[1] + 2.5;
     const { render } = this.asset, p = this.body.geometry.attributes.position as THREE.BufferAttribute, nrm = this.body.geometry.attributes.normal as THREE.BufferAttribute;
     const N = smoothNormals(b.pos, b.tris), P = p.array as Float32Array, Q = nrm.array as Float32Array;
     for (let i = 0; i < render.n; i++) {
