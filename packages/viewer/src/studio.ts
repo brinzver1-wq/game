@@ -95,8 +95,10 @@ export class Studio {
 
   // ---------------------------------------------------------------- content
   /** Shows a body. `hair: false` while a slider moves; call once more without it when the slider rests. */
+  private spot: TapeSpot | null = null;
   setBody(shape: BodyShape, o: { hair?: boolean } = {}): BodyMesh {
     const first = !this.body; this.body = this.solver.mesh(shape); this.avatar.setBody(this.body, this.look?.hidden, o); if (first) this.reset();
+    if (this.spot) this.tapeView.show(this.body, this.spot);
     this.shadowDirty = true; this.invalidate(); return this.body;
   }
   setAvatar(look: AvatarLook) { this.avatar.setLook(look); this.shadowDirty = true; this.invalidate(); }
@@ -122,6 +124,7 @@ export class Studio {
   callouts(list: Callout[]) { this.overlay.callouts = list; this.invalidate(); }
   /** Lays the tape measure around the body and moves the camera to it. */
   tape(spot: TapeSpot | null) {
+    this.spot = spot;
     if (this.body) this.tapeView.show(this.body, spot); if (this.body && spot) { this.goal.zoom = spot === 'inseam' || spot === 'armLength' ? 1.25 : 1.75; this.goal.cy = TapeView.height(this.body, spot) - this.centre(); if (spot === 'shoulder') this.goal.yaw = Math.PI; else if (Math.abs(this.near(0)) > 1) this.turn(0); }
     this.touch(); this.shadowDirty = true; this.invalidate();
   }
@@ -139,6 +142,8 @@ export class Studio {
     if (atY !== undefined) { const off = (this.size.h / 2 - atY) / s; this.goal.cy += off / before - off / z; } else if (before === 1 && z > 1) this.goal.cy = (this.body?.height ?? 170) * 0.22;
     this.goal.zoom = z; if (z < 1.02) { this.goal.zoom = 1; this.goal.cy = 0; } this.limitPan(); this.touch(); this.invalidate(); this.onView?.();
   }
+  /** Moves close to the head, for choosing hair and skin. */
+  portrait() { this.goal.zoom = 3.4; this.goal.cy = (this.body?.height ?? 170) - 19 - this.centre(); this.turn(0.25); this.limitPan(); this.touch(); this.invalidate(); }
   reset() { this.goal.zoom = 1; this.goal.cy = 0; this.touch(); this.invalidate(); }
   private limitPan() { const H = (this.body?.height ?? 172) / 2, free = H * (1 - 1 / this.goal.zoom) + 10; this.goal.cy = this.goal.zoom === 1 ? 0 : clamp(this.goal.cy, -free, free); }
   private centre() { return ((this.body?.height ?? 172) + 5) / 2 - 1; }

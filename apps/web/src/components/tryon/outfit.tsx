@@ -27,6 +27,7 @@ export function PieceControls({ item, canTuck, onChange, onZone }: { item: ItemV
     <div><p className="legend">Colour <span className="muted" style={{ fontWeight: 400 }}>{c.name}</span></p><Swatches label={`Colour of ${p.name}`} value={c.name} colours={p.colours} onChange={(colour) => onChange({ colour })} /></div>
     <div className="stack" style={{ '--gap': '10px' }}>
       <p className="legend">Size</p><SizeStrip report={report} sizes={p.sizes} value={item.size} onChange={(size) => onChange({ size })} label={`Size of ${p.name}`} />
+      {p.slot === 'shoes' && <p className="small muted">BODY ID does not measure feet. Take the size you usually wear.</p>}
       {report && <div className="fit-advice"><FitSummary report={report} size={item.size} name={p.categoryLabel.toLowerCase()} />{report.notes.map((n) => <p key={n} className="small muted">{n}</p>)}</div>}
       {report?.basis !== 'none' && report && <details className="more" onToggle={(e) => onZone?.(e.currentTarget.open)}><summary>How {item.size} fits you, zone by zone<Icon name="down" size={18} /></summary><FitZones report={report} size={item.size} /><p className="small muted">The grey band shows what this cut is designed for, the mark shows you, and the line how exact your measurements are. An estimate, not a guarantee.</p></details>}
     </div>

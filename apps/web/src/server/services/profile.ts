@@ -5,6 +5,8 @@ import { DEFAULT_LOOK, HAIR_STYLES } from '@bodyid/viewer/look-types';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import sharp from 'sharp';
 import { z } from 'zod';
+import { DEMO_BODIES, type DemoBody } from '@/lib/demo-bodies';
+import { MEASURE } from '@/lib/measures';
 import { id } from '../crypto.ts';
 import { db, t } from '../db/client.ts';
 import { CONSENTS, type BodyMethod, type ConsentKind } from '../db/schema.ts';
@@ -17,8 +19,7 @@ import { files, userKey } from '../storage.ts';
 /** Changing the wording of a consent text means changing this date, so we always know what someone agreed to. */
 export const CONSENT_VERSION = '2026-12-24';
 
-const RANGE: Record<MeasureKey, [number, number]> = { chest: [60, 180], waist: [45, 180], hips: [60, 190], inseam: [55, 108], shoulder: [28, 65], neck: [25, 60], thigh: [35, 100], upperArm: [17, 65], armLength: [42, 82], underbust: [55, 160], highHip: [55, 185], calf: [22, 65] };
-const measurements = z.strictObject(Object.fromEntries((Object.keys(RANGE) as MeasureKey[]).map((k) => [k, z.number().min(RANGE[k][0]).max(RANGE[k][1]).optional()])) as Record<MeasureKey, z.ZodOptional<z.ZodNumber>>);
+const measurements = z.strictObject(Object.fromEntries((Object.keys(MEASURE) as MeasureKey[]).map((k) => [k, z.number().min(MEASURE[k].range[0]).max(MEASURE[k].range[1]).optional()])) as Record<MeasureKey, z.ZodOptional<z.ZodNumber>>);
 export const bodyInput = z.object({
   block: z.enum(['female', 'male', 'neutral']), heightCm: z.number().min(135).max(215), weightKg: z.number().min(35).max(230).optional(), build: z.number().min(-1).max(1).optional(), measurements: measurements.optional(),
 });
@@ -65,13 +66,7 @@ export async function patchBody(userId: string, v: z.infer<typeof patchBodyInput
 export const bodyView = (b: BodyProfile) => ({ version: b.version, method: b.method, provider: b.provider, input: b.input, shape: b.shape, measurements: b.measurements, weightKg: b.weightKg, avatar: b.avatar, fitPreference: b.fitPreference, usualSizes: b.usualSizes, approvedAt: b.approvedAt.toISOString() });
 export type BodyView = ReturnType<typeof bodyView>;
 
-/** Ready-made bodies for people who only want to look around. Not modelled on a real person. */
-export const DEMO_BODIES = {
-  ida: { name: 'Ida', input: { block: 'female', heightCm: 169, weightKg: 62 }, avatar: { skin: '#cf9b78', hair: '#4b2f1e', hairStyle: 'bun', eyes: '#5b4330' } },
-  theo: { name: 'Theo', input: { block: 'male', heightCm: 183, weightKg: 79 }, avatar: { skin: '#744629', hair: '#141110', hairStyle: 'crop', eyes: '#3f2a1c' } },
-  mara: { name: 'Mara', input: { block: 'female', heightCm: 164, weightKg: 84 }, avatar: { skin: '#e2b595', hair: '#8c3b1e', hairStyle: 'bob', eyes: '#4f6b52' } },
-} as const;
-export type DemoBody = keyof typeof DEMO_BODIES;
+export { DEMO_BODIES, type DemoBody };
 export async function useDemoBody(userId: string, which: DemoBody): Promise<BodyProfile> {
   const { input, avatar } = DEMO_BODIES[which];
   return saveBody(userId, { input, avatar, method: 'measurements', consent: true }, { method: 'demo', provider: `demo:${which}` });

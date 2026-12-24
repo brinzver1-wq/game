@@ -33,6 +33,10 @@ export async function appState(user: CurrentUser) {
 }
 export type AppState = Awaited<ReturnType<typeof appState>>;
 
+/** Products with the size that fits this person best. Plain arithmetic, so it is cheap enough for whole lists. */
+export const productCards = (list: Awaited<ReturnType<typeof browse>>, b: body.BodyProfile | null) => list.map((p) => ({ ...shopperView(p), best: b ? tryon.reportFor(p, b)?.recommended ?? null : null }));
+export type ProductCard = ReturnType<typeof productCards>[number];
+
 const notGuest = async (u: CurrentUser) => { const [r] = await (await db()).select({ g: t.user.isAnonymous }).from(t.user).where(eq(t.user.id, u.id)); if (r?.g) throw new ApiError(403, 'guest', 'Create an account to do this. The demo does not store personal data.'); };
 const upload = async (req: Request): Promise<{ file: Uint8Array | null; form: FormData }> => {
   if (Number(req.headers.get('content-length') ?? 0) > 16 * 1024 * 1024) throw new ApiError(413, 'too_large', 'The picture is larger than 15 MB.');
@@ -53,7 +57,11 @@ export const appApi = router<CurrentUser>('/api/app', requireUser, {
   'PUT /body': async (req, _p, u) => { await notGuest(u); const v = await input(req, body.saveBodyInput); return json(body.bodyView(await body.saveBody(u.id, v))); },
   'PATCH /body': async (req, _p, u) => json(body.bodyView(await body.patchBody(u.id, await input(req, body.patchBodyInput)))),
   'DELETE /body': async (_r, _p, u) => { await deleteBody(u.id); return json({ ok: true }); },
-  'POST /body/demo': async (req, _p, u) => { const v = await input(req, z.object({ body: z.enum(Object.keys(body.DEMO_BODIES) as [body.DemoBody, ...body.DemoBody[]]) })); return json(body.bodyView(await body.useDemoBody(u.id, v.body))); },
+  'POST /body/demo': async (req, _p, u) => {
+    const v = await input(req, z.object({ body: z.enum(Object.keys(body.DEMO_BODIES) as [body.DemoBody, ...body.DemoBody[]]) })), old = await body.bodyOf(u.id);
+    if (old && old.method !== 'demo') throw new ApiError(409, 'has_body', 'You already have your own body. A demo body would replace it.');
+    return json(body.bodyView(await body.useDemoBody(u.id, v.body)));
+  },
   'GET /body/avatar.glb': async (_r, _p, u) => fileResponse(await avatarFile(u.id), 'model/gltf-binary', { name: 'body-id-avatar.glb' }),
   'PUT /photos/:view': async (req, p, u) => { await notGuest(u); limit(`photo:${u.id}`, 20, 300); const { file } = await upload(req); if (!file) throw new ApiError(400, 'invalid_input', 'No picture was sent.'); await body.savePhoto(u.id, z.enum(body.VIEWS).parse(p.view), file); return json({ photos: await body.photoList(u.id) }); },
   'GET /photos/:view': async (_r, p, u) => { const f = await body.photo(u.id, z.enum(body.VIEWS).parse(p.view)); if (!f) throw new ApiError(404, 'not_found', 'There is no such photo.'); return fileResponse(f.data, f.mime); },
@@ -81,7 +89,7 @@ export const appApi = router<CurrentUser>('/api/app', requireUser, {
   'GET /jobs/:id/result': async (_r, p, u) => { const f = await tryon.jobResult(u.id, p.id); return fileResponse(f.data, f.mime, { maxAge: 3600 }); },
 
   // products
-  'GET /products': async (req, _p, u) => { const q = new URL(req.url).searchParams; return json({ items: (await browse(u.id, { retailerId: q.get('store') ?? undefined, mine: q.get('mine') === '1', q: q.get('q')?.slice(0, 80) || undefined })).map(shopperView) }); },
+  'GET /products': async (req, _p, u) => { const q = new URL(req.url).searchParams; return json({ items: productCards(await browse(u.id, { retailerId: q.get('store') ?? undefined, mine: q.get('mine') === '1', q: q.get('q')?.slice(0, 80) || undefined }), await body.bodyOf(u.id)) }); },
   'POST /products': async (req, _p, u) => {
     await notGuest(u); limit(`product:${u.id}`, 30, 600); const { form, file } = await upload(req); let raw: unknown; try { raw = JSON.parse(String(form.get('data'))); } catch { throw new ApiError(400, 'invalid_json', 'The product details could not be read.'); }
     return json(await lib.addManualProduct(u.id, lib.manualInput.parse(raw), file), { status: 201 });

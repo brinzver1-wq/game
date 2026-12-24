@@ -26,6 +26,8 @@ export const env = {
     ? { bucket: process.env.S3_BUCKET, endpoint: process.env.S3_ENDPOINT ?? `https://s3.${process.env.S3_REGION ?? 'eu-central-1'}.amazonaws.com`, region: process.env.S3_REGION ?? 'eu-central-1', key: process.env.S3_ACCESS_KEY_ID ?? '', secret: process.env.S3_SECRET_ACCESS_KEY ?? '' }
     : null,
   mail: process.env.RESEND_API_KEY ? { key: process.env.RESEND_API_KEY, from: process.env.MAIL_FROM ?? 'BODY ID <onboarding@resend.dev>' } : null,
+  /** Shown under Settings, Help. */
+  supportEmail: process.env.SUPPORT_EMAIL || null,
   fashnKey: process.env.FASHN_API_KEY || null,
   bodygram: process.env.BODYGRAM_API_KEY && process.env.BODYGRAM_ORG_ID ? { key: process.env.BODYGRAM_API_KEY, org: process.env.BODYGRAM_ORG_ID, base: process.env.BODYGRAM_BASE_URL ?? 'https://platform.bodygram.com' } : null,
   /** Demo stores and their product data. Turn off for a real deployment. */

@@ -25,8 +25,14 @@ export const itemInput = z.object({ productId: z.string().max(60), colour: z.str
 export const itemsInput = z.array(itemInput).min(1).max(8);
 
 export const reportFor = (p: Joined, body: BodyProfile): FitReport | null => (CATEGORY[p.category].tryOn === 'drape' ? fitReport(fitProduct(p), { measurements: body.measurements }, body.fitPreference) : null);
+/** Feet are not part of the body profile. Without a usual size, EU shoes start near the average for this height; the app says that this is only a starting point. */
+function shoeSize(p: Joined, body: BodyProfile): string | undefined {
+  const usual = p.sizes.find((s) => s.label === body.usualSizes.shoes); if (usual) return usual.label;
+  const eu = p.sizes.map((s) => Number(s.label)); if (!eu.length || !eu.every((n) => n >= 33 && n <= 52)) return undefined;
+  const guess = (body.input.heightCm * (body.input.block === 'male' ? 0.152 : 0.147) + 1.5) * 1.5; return p.sizes[eu.reduce((best, n, i) => (Math.abs(n - guess) < Math.abs(eu[best] - guess) ? i : best), 0)].label;
+}
 /** The size we start with: what was asked for, else the best fit, else the first one in the list. */
-export const startSize = (p: Joined, body: BodyProfile, wanted?: string | null): string | null => p.sizes.find((s) => s.label === wanted)?.label ?? (p.category === 'shoes' ? p.sizes.find((s) => s.label === body.usualSizes.shoes)?.label : null) ?? reportFor(p, body)?.recommended ?? p.sizes[0]?.label ?? null;
+export const startSize = (p: Joined, body: BodyProfile, wanted?: string | null): string | null => p.sizes.find((s) => s.label === wanted)?.label ?? (p.category === 'shoes' ? shoeSize(p, body) : reportFor(p, body)?.recommended) ?? p.sizes[0]?.label ?? null;
 
 const slotOf = (p: Joined) => CATEGORY[p.category].slot;
 /** One piece per place on the body. A dress takes the place of a top and a bottom. Later pieces win, the selected one always stays. */

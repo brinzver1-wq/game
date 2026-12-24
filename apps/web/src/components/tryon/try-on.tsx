@@ -20,7 +20,7 @@ const strip = (i: Item): Item => ({ productId: i.productId, colour: i.colour, si
 
 export function TryOn({ initial, me: first, owned }: { initial: SessionView; me: AppState & { body: NonNullable<AppState['body']> }; owned: string[] }) {
   const [s, setS] = useState(initial), [me, setMe] = useState<AppState>(first), [mode, setMode] = useState<'3d' | 'photo'>('3d'), toast = useToast(), router = useRouter();
-  const stage = useStage({ gestures: 'page', ruler: true, insets: { top: 64, bottom: 44 } }), { studio } = stage, body = first.body, ready = useBody(studio, body);
+  const stage = useStage({ gestures: 'page', ruler: true, insets: { top: 96, bottom: 44 } }), { studio } = stage, body = first.body, ready = useBody(studio, body);
   const [job, setJob] = useState<JobView | null>(null), [working, setWorking] = useState(true), [error, setError] = useState<string | null>(null), [retry, setRetry] = useState(0);
   const [map, setMap] = useState(false), [open, setOpen] = useState<string | null>(null), [slot, setSlot] = useState<Slot | null>(null), [saving, setSaving] = useState<string | null>(null), [mine, setMine] = useState(owned), [leaving, setLeaving] = useState(false);
   const [photoJob, setPhotoJob] = useState<JobView | null>(null), [photoBusy, setPhotoBusy] = useState(false), [photoError, setPhotoError] = useState<string | null>(null), order = useRef(0);

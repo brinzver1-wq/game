@@ -16,7 +16,7 @@ const wordOf = (z: Zone) => (z.key === 'shoulder' ? WIDE : LENGTHS.has(z.key) ? 
 export function sizeWord(r: FitReport | null, label: string): { text: string; best: boolean } {
   if (!r || r.basis === 'none' || !r.recommended) return { text: '', best: false };
   const at = r.sizes.findIndex((s) => s.label === label), best = r.sizes.findIndex((s) => s.label === r.recommended), s = r.sizes[at]; if (!s) return { text: '', best: false };
-  if (at === best) return { text: s.wearable || r.basis === 'body-chart' ? 'Best match' : 'Closest', best: true };
+  if (at === best) return { text: s.wearable || r.basis === 'body-chart' ? 'Best fit' : 'Closest', best: true };
   if (r.basis === 'body-chart') return { text: at < best ? 'Smaller' : 'Larger', best: false };
   const z = s.zones.filter((q) => !LENGTHS.has(q.key)).map((q) => q.verdict);
   if (!s.wearable || z.includes('too-tight')) return { text: 'Too tight', best: false };

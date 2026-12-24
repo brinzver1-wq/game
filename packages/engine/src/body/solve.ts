@@ -33,6 +33,7 @@ export interface SolvedBody {
 const SPREAD: Record<MeasureKey, number> = {
   chest: 4, waist: 5, hips: 4, inseam: 2.5, shoulder: 1.8, neck: 1.5, thigh: 3, upperArm: 2, armLength: 2, underbust: 3.5, highHip: 5, calf: 2,
 };
+const LABEL: Record<MeasureKey, string> = { chest: 'Chest', waist: 'Waist', hips: 'Hips', inseam: 'Inside leg', shoulder: 'Shoulders', neck: 'Neck', thigh: 'Thigh', upperArm: 'Upper arm', armLength: 'Arm', underbust: 'Under the bust', highHip: 'High hip', calf: 'Calf' };
 const TAPE_ERROR = 1; // cm. Home tape measuring is rarely better than this.
 
 const LOCAL_PRIOR: Record<LocalShape, number> = {
@@ -178,13 +179,13 @@ export class BodySolver {
     const end = evaluate(x);
     const shape = { ...end.shape, scale: end.k };
     const measurements = Object.fromEntries(MEASURES.map((k) => [k, {
-      value: round1(end.m[k]), source: given[k] !== undefined ? 'given' : 'estimated', plusMinus: given[k] !== undefined ? TAPE_ERROR : SPREAD[k],
+      value: given[k] ?? round1(end.m[k]), source: given[k] !== undefined ? 'given' : 'estimated', plusMinus: given[k] !== undefined ? TAPE_ERROR : SPREAD[k],
     }])) as SolvedBody['measurements'];
     const errors = keys.map((k) => ({ k, e: end.m[k] - given[k]! }));
     const maxErrorCm = errors.reduce((s, { e }) => Math.max(s, Math.abs(e)), 0);
     const litres = volume(this.asset, morphWeights(this.asset, shape)).litres * shape.scale ** 3;
     const warnings = errors.filter(({ e }) => Math.abs(e) > 2)
-      .map(({ k, e }) => `${k}: the body model reached ${round1(end.m[k])} cm, ${round1(Math.abs(e))} cm ${e > 0 ? 'more' : 'less'} than entered. Please check that measurement.`);
+      .map(({ k, e }) => `${LABEL[k]}: the model only gets to ${Math.round(end.m[k])} cm together with your other numbers, ${Math.round(Math.abs(e))} cm ${e > 0 ? 'more' : 'less'} than you entered. Please measure again.`);
     return {
       shape, measurements, maxErrorCm: round1(maxErrorCm), warnings,
       weightKg: { value: round1(input.weightKg ?? litres * density(block)), source: input.weightKg ? 'given' : 'estimated' },

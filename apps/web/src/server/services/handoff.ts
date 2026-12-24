@@ -37,7 +37,9 @@ export type Handoff = typeof t.handoff.$inferSelect;
 /** Looks at a link without using it up, so link previews cannot burn it. */
 export async function peek(secret: string) {
   const h = await (await db()).query.handoff.findFirst({ where: eq(t.handoff.tokenHash, sha256(secret)) });
-  if (!h || h.redeemedAt || h.expiresAt < new Date()) return null;
+  return !h || h.redeemedAt || h.expiresAt < new Date() ? null : handoffView(h);
+}
+export async function handoffView(h: Handoff) {
   const d = await db(), [product] = await d.select({ name: t.product.name, images: t.product.images, colours: t.product.colours }).from(t.product).where(eq(t.product.id, h.productId)), [store] = await d.select({ name: t.retailer.name, demo: t.retailer.demo }).from(t.retailer).where(eq(t.retailer.id, h.retailerId));
   return { product: { name: product.name, image: product.colours.find((c) => c.name === h.colour)?.image ?? product.images[0] ?? null }, store };
 }

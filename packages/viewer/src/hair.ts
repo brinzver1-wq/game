@@ -6,11 +6,11 @@ import type { BodyMesh } from '@bodyid/engine/body/model';
 import type { HairStyle } from './look-types.ts';
 
 const STYLE: Record<Exclude<HairStyle, 'shaved'>, { n: number; len: number; seg: number; width: number; lift: number; stiff: number; curl: number; spread: number }> = {
-  crop: { n: 1700, len: 2.8, seg: 3, width: 1.5, lift: 0.45, stiff: 0.9, curl: 0, spread: 0.5 },
+  crop: { n: 2100, len: 3, seg: 3, width: 1.5, lift: 0.4, stiff: 0.9, curl: 0, spread: 0.45 },
   short: { n: 1100, len: 7, seg: 6, width: 2, lift: 1.3, stiff: 0.8, curl: 0, spread: 0.22 },
-  curly: { n: 1500, len: 6.5, seg: 9, width: 1.5, lift: 2.4, stiff: 0.85, curl: 0.9, spread: 1 },
-  bob: { n: 620, len: 25, seg: 14, width: 2.6, lift: 0.7, stiff: 0.3, curl: 0, spread: 0.08 },
-  long: { n: 620, len: 46, seg: 22, width: 2.8, lift: 0.7, stiff: 0.25, curl: 0.12, spread: 0.08 },
+  curly: { n: 1500, len: 6, seg: 12, width: 1.15, lift: 1.7, stiff: 0.88, curl: 0.75, spread: 0.9 },
+  bob: { n: 760, len: 27, seg: 18, width: 2.5, lift: 0.8, stiff: 0.3, curl: 0, spread: 0.07 },
+  long: { n: 760, len: 47, seg: 24, width: 2.7, lift: 0.8, stiff: 0.25, curl: 0.12, spread: 0.07 },
   bun: { n: 620, len: 15, seg: 9, width: 2.2, lift: 0.22, stiff: 0.95, curl: 0, spread: 0.04 },
 };
 
@@ -69,29 +69,37 @@ export class HairView {
       // Combing direction at the root.
       let d: number[]; const side = p[0] - part > 0 ? 1 : -1, back = (top[2] - p[2]) / 9;
       if (style === 'bun') d = [knot[0] - p[0], knot[1] - p[1], knot[2] - p[2]];
-      else if (style === 'bob' || style === 'long') d = [side * (p[2] > crown[2] ? 1.1 : 0.7), -0.3, (style === 'long' ? -0.75 : -0.4) - Math.max(0, back) * 0.7];
+      else if (style === 'bob' || style === 'long') d = p[2] > crown[2] ? [side * 1.1, -0.05, -0.5] : [side * 0.7, -0.3, -0.55 - Math.max(0, back) * 0.7];
       else if (style === 'curly') d = [n[0] + (r() - 0.5) * 0.9, n[1] + 0.2, n[2] + (r() - 0.5) * 0.9];
       else if (style === 'short') { const front = p[2] > crown[2] && n[1] > 0.45; d = front ? [side * -0.35 + 0.55, 0.25, -0.95] : [side * 0.1, -0.9, -0.45]; }
-      else d = n[1] > 0.5 ? [0.25, 0.1, 0.85] : [0, -0.9, 0.15 * Math.sign(p[2])];
+      else { const t = Math.min(1, Math.max(0, (n[1] - 0.25) / 0.5)), m = t * t * (3 - 2 * t); d = [0.2 * m, -0.9 + m, (1 - m) * (n[2] > 0 ? 0.25 : -0.1) + 0.85 * m]; }
       d = d.map((v) => v + (r() - 0.5) * o.spread);
-      if (o.stiff < 0.9) { const l = Math.hypot(d[0], d[1], d[2]); for (let e = 0; e < 3; e++) p[e] -= (d[e] / l) * 0.7; } // start a little before the root so partings stay closed
+      { const l = Math.hypot(d[0], d[1], d[2]); for (let e = 0; e < 3; e++) p[e] -= (d[e] / l) * (style === 'crop' ? 1.1 : 0.7); } // start a little before the root so partings stay closed
       const layer = 0.12 + r() * o.lift * (style === 'short' ? (n[1] > 0.35 ? 1.25 : 0.32) : 1), len = (0.78 + r() * 0.3) * (style === 'short' ? 0.3 + 0.7 * Math.min(1, Math.max(0, (n[1] - 0.05) / 0.45)) : 1), tone = 0.7 + r() * 0.5, w0 = o.width * (0.7 + r() * 0.6) * scale, phase = r() * 6.28, start = pos.length / 3;
-      const steps = o.seg; let q = p.slice();
+      const cut = style === 'bob' ? b.landmarks.nape[1] - 0.5 * scale + (r() - 0.5) * 0.7 - Math.max(0, p[2] - crown[2]) * 0.12 : -Infinity, temple = 6.9 * scale, faceTop = b.joints['joint-l-eye'][1] + 5.4 * scale, faceZ = b.joints['joint-l-eye'][2] - 5 * scale;
+      let steps = o.seg, q = p.slice();
       for (let k = 0; k <= steps; k++) {
         const f = k / steps; sampleSdf(sdf, q[0], q[1], q[2], s); gl = Math.hypot(s[1], s[2], s[3]); if (gl > 0.2) n = [s[1] / gl, s[2] / gl, s[3] / gl];
         const off = layer * Math.min(1, f * 3.2 + 0.15); if (s[0] < off && gl > 0.2) for (let e = 0; e < 3; e++) q[e] += n[e] * (off - s[0]);
         const dl = Math.hypot(d[0], d[1], d[2]) || 1, dir = d.map((v) => v / dl); let x = [dir[1] * n[2] - dir[2] * n[1], dir[2] * n[0] - dir[0] * n[2], dir[0] * n[1] - dir[1] * n[0]]; const xl = Math.hypot(x[0], x[1], x[2]) || 1; x = x.map((v) => v / xl);
-        const wd = w0 * (k === 0 ? 0.8 : 1 - f * 0.25), sway = o.curl ? Math.sin(phase + f * (style === 'curly' ? 9 : 7)) * o.curl : 0;
-        for (const g of [-1, 1]) { pos.push(q[0] + x[0] * (g * wd * 0.5 + sway), q[1] + x[1] * (g * wd * 0.5 + sway), q[2] + x[2] * (g * wd * 0.5 + sway)); const nx = n.map((v, e) => v + x[e] * g * 0.35), nl = Math.hypot(nx[0], nx[1], nx[2]); nor.push(nx[0] / nl, nx[1] / nl, nx[2] / nl); uv.push(g * 0.5 + 0.5, f * 0.98 + 0.01); const c2 = tone * (0.55 + 0.45 * Math.min(1, f * 2.2 + layer * 0.35)); col.push(c2, c2, c2); }
+        const wd = w0 * (k === 0 ? 0.8 : 1 - f * 0.25), turn = phase + f * (style === 'curly' ? 15 : 7), sway = o.curl ? Math.sin(turn) * o.curl * Math.min(1, f * 4) : 0, out = style === 'curly' ? Math.cos(turn) * o.curl * Math.min(1, f * 4) : 0;
+        for (const g of [-1, 1]) { pos.push(q[0] + x[0] * (g * wd * 0.5 + sway) + n[0] * out, q[1] + x[1] * (g * wd * 0.5 + sway) + n[1] * out, q[2] + x[2] * (g * wd * 0.5 + sway) + n[2] * out); const nx = n.map((v, e) => v + x[e] * g * 0.35), nl = Math.hypot(nx[0], nx[1], nx[2]); nor.push(nx[0] / nl, nx[1] / nl, nx[2] / nl); uv.push(g * 0.5 + 0.5, f * 0.98 + 0.01); const c2 = tone * (0.55 + 0.45 * Math.min(1, f * 2.2 + layer * 0.35)); col.push(c2, c2, c2); }
+        if (q[1] < cut) { steps = k; for (let e = 0; e <= k; e++) for (const g of [0, 1]) uv[(start + e * 2 + g) * 2 + 1] = (e / k) * 0.86 + 0.01; }
         if (k === steps) break;
-        // Hair is held up by the head; past its widest point it simply falls.
-        const fall = style === 'crop' || style === 'bun' ? 0 : (1 - o.stiff) * (n[1] < 0.25 ? 1.6 : 0.5); d = [dir[0] * (1 - fall * 0.5), dir[1] - fall, dir[2] * (1 - fall * 0.5)];
+        // Hair is held up by the head; past its widest point it simply falls. In front it is combed past the temples first, which keeps the face free.
+        const parted = style === 'bob' || style === 'long', held = parted && q[2] > faceZ && Math.abs(q[0]) < temple;
+        const fall = style === 'crop' || style === 'bun' || held ? 0 : (1 - o.stiff) * (n[1] < 0.25 ? 1.6 : 0.5); d = [dir[0] * (1 - fall * 0.5), dir[1] - fall, dir[2] * (1 - fall * 0.5)];
         if (style === 'bun') { d = [knot[0] - q[0], knot[1] - q[1], knot[2] - q[2]]; const dk = Math.hypot(d[0], d[1], d[2]); if (dk < step) { q = knot.slice(); continue; } }
         if (gl > 0.2 && s[0] < layer + 0.6) { const dn = d[0] * n[0] + d[1] * n[1] + d[2] * n[2]; if (dn < 0 || style === 'bun' || style === 'short') for (let e = 0; e < 3; e++) d[e] -= n[e] * dn * (style === 'short' && dn > 0 ? 0.35 : 1); }
         if (style === 'long' && q[1] < b.landmarks.nape[1] + 4) {
           // Below the jaw, long hair is gathered behind the shoulders instead of spreading over them like a cape.
           const tx = Math.max(-9.5, Math.min(9.5, q[0])), tz = b.landmarks.nape[2] - 1.5 - 2.5 * Math.min(1, (b.landmarks.nape[1] + 4 - q[1]) / 14); d[0] += (tx - q[0]) * 0.16; d[2] += (tz - q[2]) * 0.22;
         }
+        if (held) {
+          d = [side, 0, -0.45]; if (gl > 0.2) { const dn = d[0] * n[0] + d[1] * n[1] + d[2] * n[2], away = Math.max(0, s[0] - layer) * 0.5; for (let e = 0; e < 3; e++) d[e] -= n[e] * (dn + away); } // lies on the head
+          if (q[1] < faceTop) d[1] = Math.max(d[1], -0.1);
+        }
+        else if (parted && q[1] < faceTop && q[2] > faceZ) { d[0] = Math.sign(q[0]) * Math.max(0.12, d[0] * Math.sign(q[0])); d[2] = Math.min(d[2], -0.18); } // frames the face, never crosses it
         const ln = Math.hypot(d[0], d[1], d[2]) || 1; for (let e = 0; e < 3; e++) q[e] += (d[e] / ln) * step * len;
       }
       for (let k = 0; k < steps; k++) { const v = start + k * 2; idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); }

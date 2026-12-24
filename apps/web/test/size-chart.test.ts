@@ -1,0 +1,8 @@
+import { expect, test } from 'vitest';
+import { readChart, toRows } from '../src/lib/size-chart.ts';
+const go = (t: string, k: 'garment' | 'body' = 'garment') => { const c = readChart(t, k)!; return { ...c, ...toRows(k, c.columns, c.rows, c.inches) }; };
+test('reads a chart copied from a web table, sizes down the side', () => { const c = go('Size\tChest (cm)\tLength\tSleeve length\nS\t52\t70\t62\nM\t54,5\t72\t63\nXL\t60\t76\t65'); expect(c.sizes).toEqual([{ label: 'S', garment: { chest: 52, length: 70, sleeve: 62 } }, { label: 'M', garment: { chest: 54.5, length: 72, sleeve: 63 } }, { label: 'XL', garment: { chest: 60, length: 76, sleeve: 65 } }]); });
+test('reads a chart with sizes across the top', () => { expect(go('\tXS\tS\tM\nWaist\t35\t37\t39\nInseam\t78\t79\t80').sizes[2]).toEqual({ label: 'M', garment: { waist: 39, inseam: 80 } }); });
+test('converts inches and halves full rounds', () => { const c = go('Size  Chest (in)  Length (in)\nS  40  27\nM  43  28'); expect(c.inches).toBe(true); expect(c.halved).toEqual(['chest']); expect(c.sizes[1].garment).toEqual({ chest: 54.6, length: 71.1 }); });
+test('reads body charts with ranges', () => { expect(go('Size | Bust | Waist | Hips | Colour\nS | 84-88 | 66 - 70 | 92–96 | red\nM | 88-92 | 70-74 | 96-100 | red', 'body')).toMatchObject({ unknown: ['Colour'], sizes: [{ label: 'S', body: { chest: [84, 88], waist: [66, 70], hips: [92, 96] } }, { label: 'M' }] }); });
+test('refuses text that is not a chart', () => { expect(readChart('Free delivery from 50 euro\nReturn within 30 days')).toBeNull(); expect(readChart('')).toBeNull(); });

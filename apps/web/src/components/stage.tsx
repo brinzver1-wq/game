@@ -38,6 +38,6 @@ export function TurnButtons({ studio, zoom = true }: { studio: Studio | null; zo
   const back = studio?.facing === 'back';
   return <div className="stage-tools">
     <IconButton float name="turn" label={back ? 'Show the front' : 'Show the back'} disabled={!studio} onClick={() => { studio?.turn(back ? 0 : Math.PI); bump(); }} />
-    {zoom && <><IconButton float name="zoomIn" label="Zoom in" disabled={!studio || studio.zoom >= 5} onClick={() => { studio?.zoomBy(1.6); bump(); }} /><IconButton float name="zoomOut" label="Zoom out" disabled={!studio || studio.zoom <= 1} onClick={() => { studio?.zoomBy(1 / 1.6); bump(); }} /></>}
+    {zoom && <><IconButton float name="zoomIn" label="Zoom in" disabled={!studio || studio.zoom >= 5} onClick={() => { studio?.zoomBy(1.6); bump(); }} />{studio && studio.zoom > 1.01 && <IconButton float name="zoomOut" label="Zoom out" onClick={() => { studio.zoomBy(1 / 1.6); bump(); }} />}</>}
   </div>;
 }
