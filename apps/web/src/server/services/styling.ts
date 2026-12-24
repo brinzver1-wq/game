@@ -7,7 +7,7 @@ import { id } from '../crypto.ts';
 import { db, t } from '../db/client.ts';
 import type { LookItem, ProductColour } from '../db/schema.ts';
 import type { ProductRow } from '../engine.ts';
-import { colourOf, productsFor } from './products.ts';
+import { colourOf, openShop, productsFor } from './products.ts';
 import { requireBody } from './profile.ts';
 import { itemViews, startSize, type Session } from './tryon.ts';
 
@@ -23,7 +23,7 @@ const styleItem = (p: ProductRow, c: ProductColour, owned: boolean): StyleItem =
 export async function recommend(userId: string, s: Session, o: z.infer<typeof stylingInput>) {
   const d = await db(), body = await requireBody(userId), me = await d.query.user.findFirst({ where: eq(t.user.id, userId), columns: { stylePrefs: true } });
   const mine = await d.select({ w: t.wardrobeItem, p: t.product }).from(t.wardrobeItem).innerJoin(t.product, eq(t.product.id, t.wardrobeItem.productId)).where(eq(t.wardrobeItem.userId, userId));
-  const shops = await d.select().from(t.product).where(and(eq(t.product.active, true), isNull(t.product.ownerId), ...(o.scope === 'store' && s.retailerId ? [eq(t.product.retailerId, s.retailerId)] : [])));
+  const shops = await d.select().from(t.product).where(and(eq(t.product.active, true), isNull(t.product.ownerId), openShop(userId, t.product.retailerId), ...(o.scope === 'store' && s.retailerId ? [eq(t.product.retailerId, s.retailerId)] : [])));
   const anchorItem = s.items.find((i) => i.source === 'selected') ?? s.items[0], anchorProduct = (await productsFor(userId, [anchorItem.productId])).get(anchorItem.productId)!;
   const anchor = styleItem(anchorProduct, colourOf(anchorProduct, anchorItem.colour), false), owned = new Set(mine.map((m) => `${m.p.id}|${m.w.colour}`)), sizes = new Map(mine.map((m) => [`${m.p.id}|${m.w.colour}`, m.w.size]));
   const pool = [...mine.map((m) => styleItem(m.p, colourOf(m.p, m.w.colour), true)), ...shops.flatMap((p) => p.colours.map((c) => styleItem(p, c, false))).filter((i) => !owned.has(i.id))].filter((i) => i.id.split('|')[0] !== anchorProduct.id);

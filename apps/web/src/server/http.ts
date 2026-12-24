@@ -29,7 +29,7 @@ export async function input<S extends z.ZodType>(req: Request, schema: S): Promi
   return schema.parse(raw);
 }
 
-export interface CurrentUser { id: string; name: string; email: string }
+export interface CurrentUser { id: string; name: string; email: string; /** Looking around with a demo body, without an account. */ guest: boolean }
 /** Checks the session cookie. Requests that change something must also come from our own pages (CSRF protection). */
 export async function requireUser(req: Request): Promise<CurrentUser> {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -38,7 +38,7 @@ export async function requireUser(req: Request): Promise<CurrentUser> {
   }
   const s = await (await auth()).api.getSession({ headers: req.headers });
   if (!s) throw new ApiError(401, 'signed_out', 'Please sign in first.');
-  return { id: s.user.id, name: s.user.name, email: s.user.email };
+  return { id: s.user.id, name: s.user.name, email: s.user.email, guest: !!s.user.isAnonymous };
 }
 
 const hits = new Map<string, number[]>();

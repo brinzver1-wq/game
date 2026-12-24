@@ -55,15 +55,21 @@ export class Studio {
   private raf = 0;
   private last = 0;
   private shadowDirty = true;
+  /** The 3D picture has to be drawn again. While only the tape line on top moves, it is not. */
+  private stale = true;
+  private tickNo = 0;
+  private moving = false;
   private slow = 0;
-  private lowRes = false;
+  /** 0 sharp, 1 one pixel per point, 2 about half of that. */
+  private level = 0;
+  private usual = 0;
 
   private constructor(asset: BodyAsset, tex: { skinMasks: THREE.Texture; layerMask: THREE.Texture }) {
     this.asset = asset; this.solver = new BodySolver(asset);
     this.r = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
     configureRenderer(this.r); this.r.localClippingEnabled = true; this.r.shadowMap.autoUpdate = false; this.r.setClearColor(0, 0);
     this.canvas = this.r.domElement; Object.assign(this.canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', display: 'block', outline: 'none', cursor: 'grab' });
-    addStudio(this.scene, studioEnvironment(this.r), matchMedia('(pointer: coarse)').matches ? 1024 : 2048);
+    addStudio(this.scene, studioEnvironment(this.r), 1024);
     this.avatar = new AvatarView(asset, tex, DEFAULT_LOOK); this.turntable.add(this.avatar.group, this.tapeView.mesh); this.scene.add(this.turntable);
     this.gestures();
     this.canvas.addEventListener('webglcontextlost', (e) => e.preventDefault()); this.canvas.addEventListener('webglcontextrestored', () => { this.shadowDirty = true; this.invalidate(); });
@@ -89,9 +95,10 @@ export class Studio {
   private resize() {
     if (!this.host) return; const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return;
     if (w !== this.size.w || h !== this.size.h) { this.size = { w, h }; this.r.setPixelRatio(this.ratio()); this.r.setSize(w, h, false); }
-    this.frame(performance.now(), 0);
+    this.stale = true; this.frame(performance.now(), 0);
   }
-  private ratio() { return this.lowRes ? 1 : Math.min(devicePixelRatio || 1, 2); }
+  /** Slow devices move at a lower resolution and get the sharp picture back as soon as everything stands still. */
+  private ratio() { const full = Math.min(devicePixelRatio || 1, 2); return this.level === 2 ? 0.55 : this.level === 1 ? Math.min(full, 1) : full; }
 
   // ---------------------------------------------------------------- content
   /** Shows a body. `hair: false` while a slider moves; call once more without it when the slider rests. */
@@ -157,30 +164,41 @@ export class Studio {
   }
 
   // ---------------------------------------------------------------- frames
-  invalidate() { if (this.host && !this.raf) { this.last = performance.now(); this.raf = requestAnimationFrame(this.tick); } }
-  private readonly tick = (now: number) => { this.raf = 0; const start = performance.now(), more = this.frame(now, clamp((now - this.last) / 1000, 0.001, 0.05)); this.last = now;
-    // Slow devices get a coarser picture while things move and a sharp one as soon as they rest.
-    this.slow = performance.now() - start > 30 ? this.slow + 1 : Math.max(0, this.slow - 1);
-    if (more) { if (this.slow > 5 && !this.lowRes && this.ratio() > 1) this.setLowRes(true); this.raf = requestAnimationFrame(this.tick); } else if (this.lowRes) { this.setLowRes(false); this.frame(now, 0); } };
-  private setLowRes(on: boolean) { this.lowRes = on; this.r.setPixelRatio(this.ratio()); this.r.setSize(this.size.w, this.size.h, false); }
+  invalidate() { this.stale = true; if (this.host && !this.raf) { this.last = performance.now(); this.slow = 0; this.setLevel(this.usual); this.raf = requestAnimationFrame(this.tick); } }
+  private readonly tick = (now: number) => {
+    this.raf = 0; const gap = now - this.last, start = performance.now(), more = this.frame(now, clamp(gap / 1000, 0.001, 0.05)); this.last = now;
+    if (more && !this.moving) { if (this.level) { this.setLevel(0); this.frame(now, 0); } this.raf = requestAnimationFrame(this.tick); } else if (more) {
+      // Either the processor or the graphics chip can be the bottleneck; the first shows in the frame itself, the second in the time between frames.
+      this.slow = performance.now() - start > 30 || gap > 45 ? this.slow + 1 : Math.max(0, this.slow - 1);
+      if (this.slow > 4 && this.level < 2) { this.setLevel(this.level + 1); this.usual = this.level; this.slow = 0; this.frame(now, 0); }
+      this.raf = requestAnimationFrame(this.tick);
+    } else { if (this.usual && !this.slow) this.usual--; if (this.level) { this.setLevel(0); this.frame(now, 0); } }
+  };
+  private setLevel(n: number) { if (n === this.level) return; const before = this.ratio(); this.level = n; if (this.ratio() !== before) { this.stale = true; this.r.setPixelRatio(this.ratio()); this.r.setSize(this.size.w, this.size.h, false); } }
   /** Moves everything one step towards its goal and draws. Returns whether there is more to come. */
   private frame(now: number, dt: number): boolean {
-    const v = this.view, g = this.goal; let more = false;
-    if (Math.abs(this.spin) > 0.02) { g.yaw += this.spin * dt; v.yaw = g.yaw; this.spin *= Math.exp(-dt * 3.2); more = true; this.shadowDirty = true; }
+    const v = this.view, g = this.goal; let moved = false;
+    if (Math.abs(this.spin) > 0.02) { g.yaw += this.spin * dt; v.yaw = g.yaw; this.spin *= Math.exp(-dt * 3.2); moved = true; this.shadowDirty = true; }
     for (const k of ['yaw', 'zoom', 'cy', 'lift', 'fit'] as const) {
       const d = g[k] - v[k], small = { yaw: 0.002, zoom: 0.002, cy: 0.04, lift: 0.02, fit: 0.01 }[k];
-      if (Math.abs(d) > small && !(this.calm && k !== 'yaw')) { v[k] += d * (1 - Math.exp(-dt * (k === 'yaw' ? 9 : 10))); more = true; if (k === 'yaw' || k === 'lift') this.shadowDirty = true; } else v[k] = g[k];
+      if (Math.abs(d) > small && !(this.calm && k !== 'yaw')) { v[k] += d * (1 - Math.exp(-dt * (k === 'yaw' ? 9 : 10))); moved = true; if (k === 'yaw' || k === 'lift') this.shadowDirty = true; } else v[k] = g[k];
     }
     this.look?.setFit(v.fit); this.leaving?.setFit(v.fit); this.overlay.calloutAlpha = this.sweepAt < 1 ? 0 : v.fit;
     const top = (this.body?.height ?? 172) + v.lift;
     if (this.sweepAt < 1) {
-      this.sweepAt = Math.min(1, this.sweepAt + dt / 1.05); const y = -2 + (top + 4) * ease(this.sweepAt); this.cut.stay.constant = y; this.cut.go.constant = -y; this.overlay.sweep = y; more = true; this.shadowDirty = true;
+      this.sweepAt = Math.min(1, this.sweepAt + dt / 1.05); const y = -2 + (top + 4) * ease(this.sweepAt); this.cut.stay.constant = y; this.cut.go.constant = -y; this.overlay.sweep = y; moved = true; this.shadowDirty = true;
       if (this.sweepAt === 1) this.settle();
-    } else if (this.waiting) { this.overlay.sweep = top * (0.5 - 0.44 * Math.cos(now / 900)); more = true; }
+    } else if (this.waiting) this.overlay.sweep = top * (0.5 - 0.44 * Math.cos(now / 900));
+    this.moving = moved; const more = moved || (this.sweepAt === 1 && this.waiting);
     if (!this.body || !this.size.w) return more;
     this.turntable.rotation.y = v.yaw; this.turntable.position.y = v.lift;
-    this.r.shadowMap.needsUpdate = this.shadowDirty; this.shadowDirty = false;
-    const scale = this.place(); this.r.render(this.scene, this.cam); this.overlay.draw(this.viewFor(scale));
+    const scale = this.place();
+    if (this.stale || moved || this.shadowDirty) {
+      // While a slow device is busy moving things, two of three frames reuse the last shadow.
+      const shadow = this.shadowDirty && (!moved || !this.level || ++this.tickNo % 3 === 0); this.r.shadowMap.needsUpdate = shadow; if (shadow) this.shadowDirty = false;
+      this.r.render(this.scene, this.cam); this.stale = false;
+    }
+    this.overlay.draw(this.viewFor(scale));
     return more;
   }
   private viewFor(scale: number): View {
@@ -193,7 +211,7 @@ export class Studio {
     this.settle(); this.size = { w: width, h: height }; this.insets = { top: 12, right: 0, bottom: 18, left: 0 }; Object.assign(this.view, { yaw: -0.28, zoom: 1, cy: 0, fit: 0, lift: this.goal.lift }); this.goal = { ...this.goal, zoom: 1, cy: 0 };
     this.look?.setFit(0); this.scene.background = new THREE.Color('#e4e4e0'); this.r.setPixelRatio(1); this.r.setSize(width, height, false); this.turntable.rotation.y = this.view.yaw; this.turntable.position.y = this.view.lift; this.place(); this.r.shadowMap.needsUpdate = true; this.r.render(this.scene, this.cam);
     const url = this.canvas.toDataURL('image/webp', 0.86);
-    Object.assign(this, { size: keep.size, insets: keep.insets, view: keep.view, goal: keep.goal }); this.scene.background = bg; this.r.setPixelRatio(this.ratio()); this.r.setSize(this.size.w, this.size.h, false); this.shadowDirty = true; this.frame(performance.now(), 0); return url;
+    Object.assign(this, { size: keep.size, insets: keep.insets, view: keep.view, goal: keep.goal }); this.stale = true; this.scene.background = bg; this.r.setPixelRatio(this.ratio()); this.r.setSize(this.size.w, this.size.h, false); this.shadowDirty = true; this.frame(performance.now(), 0); return url;
   }
 
   // ---------------------------------------------------------------- fingers, mouse, keys

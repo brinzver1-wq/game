@@ -72,6 +72,14 @@ describe('retailers', () => {
     expect(JSON.stringify(await (await db()).select().from(t.retailer))).not.toContain(next); // only a hash is stored
     const demo = (await ana.console('GET', '/stores')).body.stores.find((s: { name: string }) => s.name === 'Norrvik'); expect(demo.readOnly).toBe(true); expect((await ana.console('POST', `/stores/${demo.id}/secret`)).status).toBe(403);
   });
+  it('stay out of the public list until they are checked, except for people who used their button', async () => {
+    const owner = new Browser(), stranger = new Browser(), visitor = new Browser(), site = 'https://new-shop.example'; await owner.signUp('new-shop@example.com'); await stranger.signUp('stranger@example.com'); await visitor.signUp('visitor@example.com'); await visitor.app('PUT', '/body', { input: BODY, consent: true });
+    const { store } = (await owner.console('POST', '/stores', { name: 'New shop', website: site })).body; await owner.console('POST', `/stores/${store.id}/products`, { products: [{ ...TEE, url: `${site}/tee` }] });
+    const sees = async (b: Browser) => ({ products: (await b.app('GET', `/products?store=${store.id}`)).body.items.length as number, listed: (await b.app('GET', '/stores')).body.items.some((s: { id: string }) => s.id === store.id) as boolean });
+    expect(await sees(owner)).toEqual({ products: 1, listed: true }); expect(await sees(stranger)).toEqual({ products: 0, listed: false }); expect(await sees(visitor)).toEqual({ products: 0, listed: false });
+    const link = await widget(site, 'sessions', { key: store.publishableKey, productId: 'tee-01', returnUrl: `${site}/tee` }); expect((await visitor.redeem(link.body.url.split('/').pop())).status).toBe(200);
+    expect(await sees(visitor)).toEqual({ products: 1, listed: true }); expect(await sees(stranger)).toEqual({ products: 0, listed: false });
+  });
   it('get told what is wrong with a product', async () => {
     const r = await retailer(SECRET.norrvik, 'POST', '/products', { products: [{ ...TEE, colours: [{ name: 'Ink', hex: 'blue' }] }] }); expect(r.status).toBe(400); expect(r.body.error.issues[0].path).toBe('products.0.colours.0.hex');
     expect((await retailer(SECRET.norrvik, 'POST', '/products', { products: [{ ...TEE, sizes: [{ label: 'M', garment: { chest: 500 } }] }] })).status).toBe(400); expect((await retailer(SECRET.norrvik, 'POST', '/products', { products: [TEE, TEE] })).body.error.code).toBe('duplicate_ids'); expect((await retailer(SECRET.norrvik, 'POST', '/products', { products: [{ ...TEE, url: 'http://plain.example/x' }] })).status).toBe(400);

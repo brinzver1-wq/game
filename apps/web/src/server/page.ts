@@ -8,7 +8,7 @@ import { auth } from './auth.ts';
 import { ApiError, type CurrentUser } from './http.ts';
 import { handoffView, PENDING_COOKIE, pendingHandoff } from './services/handoff.ts';
 
-export const currentUser = cache(async (): Promise<CurrentUser | null> => { const s = await (await auth()).api.getSession({ headers: await headers() }); return s ? { id: s.user.id, name: s.user.name, email: s.user.email } : null; });
+export const currentUser = cache(async (): Promise<CurrentUser | null> => { const s = await (await auth()).api.getSession({ headers: await headers() }); return s ? { id: s.user.id, name: s.user.name, email: s.user.email, guest: !!s.user.isAnonymous } : null; });
 export async function pageUser(): Promise<CurrentUser> {
   const u = await currentUser(); if (u) return u;
   redirect(`/login?next=${encodeURIComponent((await headers()).get('x-path') ?? '/home')}`);

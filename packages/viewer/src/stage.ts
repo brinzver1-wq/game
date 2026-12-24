@@ -47,7 +47,9 @@ export function addStudio(scene: THREE.Scene, env: THREE.Texture, shadowSize = 2
   key.castShadow = true;
   key.shadow.mapSize.set(shadowSize, shadowSize);
   Object.assign(key.shadow.camera, { left: -110, right: 110, top: 130, bottom: -130, near: 60, far: 700 });
-  key.shadow.bias = -0.0006; key.shadow.normalBias = 0.35; key.shadow.radius = 9; key.shadow.blurSamples = 16; key.shadow.intensity = 0.62;
+  key.shadow.bias = -0.0006; key.shadow.normalBias = 0.35; key.shadow.intensity = 0.62;
+  // The blur is what costs time, so a smaller map gets a smaller blur of the same width on the floor.
+  key.shadow.radius = 9 * shadowSize / 2048; key.shadow.blurSamples = Math.max(8, 16 * shadowSize / 2048);
   const rim = new THREE.DirectionalLight('#f4f8ff', 0.8);
   rim.position.set(200, 210, -240);
   const floor = new THREE.Mesh(new THREE.CircleGeometry(260, 64), new THREE.ShadowMaterial({ opacity: 0.13 }));

@@ -115,6 +115,8 @@ export const retailer = pgTable('retailer', {
   secretHash: text('secret_hash').notNull().unique(),
   secretHint: text('secret_hint').notNull(),
   demo: boolean('demo').notNull().default(false),
+  /** Set by the operator after checking a shop. Until then its products are only shown to people who came through its button. */
+  listed: boolean('listed').notNull().default(false),
   accent: text('accent').notNull().default('#16181a'),
   createdAt: created(),
   updatedAt: updated(),
@@ -141,6 +143,8 @@ export const product = pgTable('product', {
   priceCents: integer('price_cents'),
   currency: text('currency').notNull().default('EUR'),
   images: jsonb('images').$type<string[]>().notNull().default([]),
+  /** Address of the shop's own 3D file. Kept for a later version; today every garment is built from its size chart. */
+  model3d: text('model_3d'),
   colours: jsonb('colours').$type<ProductColour[]>().notNull(),
   sizes: jsonb('sizes').$type<SizeRow[]>().notNull(),
   fit: text('fit').$type<Fit>().notNull().default('regular'),

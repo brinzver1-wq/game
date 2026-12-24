@@ -9,7 +9,7 @@ import { db, t } from '../db/client.ts';
 import { ApiError, notFound } from '../http.ts';
 import { mainColour, ownImageKey } from '../images.ts';
 import { files, userKey } from '../storage.ts';
-import { colourOf, productFor, productsFor, shopperView, sizeRow, toRow, webUrl } from './products.ts';
+import { colourOf, openShop, productFor, productsFor, shopperView, sizeRow, toRow, webUrl } from './products.ts';
 import { bodyOf, cleanPhoto, requireBody } from './profile.ts';
 import { track } from './retailers.ts';
 import { itemViews, sessionFor, type Session } from './tryon.ts';
@@ -95,7 +95,7 @@ export async function removeFromWardrobe(userId: string, itemId: string) { const
 
 // ------------------------------------------------------------------ shops
 export async function stores(userId: string) {
-  const d = await db(), [all, mine] = await Promise.all([d.query.retailer.findMany({ orderBy: [t.retailer.createdAt] }), d.select().from(t.connectedStore).where(eq(t.connectedStore.userId, userId))]), counts = new Map((await d.select({ r: t.product.retailerId, n: count() }).from(t.product).where(eq(t.product.active, true)).groupBy(t.product.retailerId)).map((x) => [x.r, x.n]));
+  const d = await db(), [all, mine] = await Promise.all([d.select().from(t.retailer).where(openShop(userId, t.retailer.id)).orderBy(t.retailer.createdAt), d.select().from(t.connectedStore).where(eq(t.connectedStore.userId, userId))]), counts = new Map((await d.select({ r: t.product.retailerId, n: count() }).from(t.product).where(eq(t.product.active, true)).groupBy(t.product.retailerId)).map((x) => [x.r, x.n]));
   return all.filter((r) => (counts.get(r.id) ?? 0) > 0).map((r) => ({ id: r.id, name: r.name, tagline: r.tagline, website: r.website, demo: r.demo, accent: r.accent, products: counts.get(r.id) ?? 0, connectedAt: mine.find((m) => m.retailerId === r.id)?.createdAt.toISOString() ?? null }));
 }
 export type StoreView = Awaited<ReturnType<typeof stores>>[number];

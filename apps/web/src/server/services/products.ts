@@ -48,6 +48,7 @@ export const productInput = z.object({
   url: webUrl,
   price: z.object({ amount: z.number().min(0).max(1_000_000), currency: z.string().regex(/^[A-Z]{3}$/) }).optional(),
   images: z.array(webUrl).max(12).default([]),
+  model3d: webUrl.optional(),
   colours: z.array(colour).min(1).max(40).refine(...unique<{ name: string }>((c) => c.name.toLowerCase(), 'colour names')),
   sizes: z.array(sizeRow).min(1).max(40).refine(...unique<{ label: string }>((s) => s.label.toLowerCase(), 'size labels')),
   fit: z.enum(FITS).default('regular'),
@@ -72,7 +73,7 @@ const STRETCH: Partial<Record<FabricName, number>> = { jersey: 12, heavyJersey: 
 export const toRow = (p: ProductInput) => {
   const fabric = p.fabric ?? FABRIC_FOR[p.category];
   return {
-    externalId: p.id, name: p.name, brand: p.brand, category: p.category, description: p.description, url: p.url, priceCents: p.price ? Math.round(p.price.amount * 100) : null, currency: p.price?.currency ?? 'EUR',
+    externalId: p.id, name: p.name, brand: p.brand, category: p.category, description: p.description, url: p.url, priceCents: p.price ? Math.round(p.price.amount * 100) : null, currency: p.price?.currency ?? 'EUR', model3d: p.model3d ?? null,
     images: p.images, colours: p.colours as ProductColour[], sizes: p.sizes, fit: p.fit, fabric, stretchPct: p.stretchPct ?? STRETCH[fabric] ?? 2, construction: p.construction, look: p.look, styles: p.styles, seasons: p.seasons, formality: p.formality, active: p.active,
   };
 };
@@ -98,13 +99,17 @@ export async function deactivateProduct(retailerId: string, externalId: string):
 
 /** What a retailer gets back about its own products. */
 export const retailerView = (p: ProductRow) => ({
-  id: p.externalId, name: p.name, brand: p.brand, category: p.category, description: p.description, url: p.url, price: p.priceCents === null ? null : { amount: p.priceCents / 100, currency: p.currency }, images: p.images, colours: p.colours, sizes: p.sizes,
+  id: p.externalId, name: p.name, brand: p.brand, category: p.category, description: p.description, url: p.url, price: p.priceCents === null ? null : { amount: p.priceCents / 100, currency: p.currency }, images: p.images, model3d: p.model3d, colours: p.colours, sizes: p.sizes,
   fit: p.fit, fabric: p.fabric, stretchPct: p.stretchPct, construction: p.construction, look: p.look, styles: p.styles, seasons: p.seasons, formality: p.formality, active: p.active, updatedAt: p.updatedAt,
 });
 
 type Joined = ProductRow & { retailer: { id: string; name: string; slug: string; demo: boolean; accent: string } | null };
 /** Shoppers see active retailer products and their own manual ones, nobody else's. */
 const visibleTo = (userId: string): SQL => or(and(isNull(t.product.ownerId), eq(t.product.active, true)), eq(t.product.ownerId, userId))!;
+/** Shops whose range someone may browse: checked by the operator, already used through their button, or run by that person. */
+export const openShop = (userId: string, shopId: typeof t.product.retailerId | typeof t.retailer.id): SQL =>
+  // Plain names on purpose: inside relational queries Drizzle would point its column objects at the outer table.
+  sql`${shopId} in (select r.id from retailer r where r.listed union select c.retailer_id from connected_store c where c.user_id = ${userId} union select m.retailer_id from retailer_member m where m.user_id = ${userId})`;
 const withRetailer = { retailer: { columns: { id: true, name: true, slug: true, demo: true, accent: true } } } as const;
 
 export async function productsFor(userId: string, ids: string[]): Promise<Map<string, Joined>> {
@@ -118,7 +123,7 @@ export async function productFor(userId: string, productId: string): Promise<Joi
   if (!p) throw notFound('This product'); return p;
 }
 export async function browse(userId: string, o: { retailerId?: string; mine?: boolean; q?: string; limit?: number } = {}): Promise<Joined[]> {
-  const where = [visibleTo(userId)];
+  const where = [visibleTo(userId), or(eq(t.product.ownerId, userId), openShop(userId, t.product.retailerId))!];
   if (o.retailerId) where.push(eq(t.product.retailerId, o.retailerId));
   if (o.mine) where.push(eq(t.product.ownerId, userId));
   if (o.q) { const like = `%${o.q.replace(/[%_\\]/g, '\\$&')}%`; where.push(sql`(${t.product.name} ilike ${like} or ${t.product.brand} ilike ${like})`); }

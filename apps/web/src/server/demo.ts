@@ -13,7 +13,7 @@ export async function seedDemoStores(): Promise<void> {
   const d = await db();
   for (const s of DEMO) {
     const secret = env.demoSecrets[s.slug]; if (secret.length < 24) { console.warn(`[demo] ${s.name} is switched off: DEMO_${s.slug.toUpperCase()}_SECRET is not set. Run "npm run setup".`); continue; }
-    const website = env.demoStores[s.slug], row = { name: s.name, tagline: s.tagline, website, origins: [new URL(website).origin], accent: s.accent, publishableKey: s.key, secretHash: sha256(secret), secretHint: `sk_…${secret.slice(-4)}`, demo: true };
+    const website = env.demoStores[s.slug], row = { name: s.name, tagline: s.tagline, website, origins: [new URL(website).origin], accent: s.accent, publishableKey: s.key, secretHash: sha256(secret), secretHint: `sk_…${secret.slice(-4)}`, demo: true, listed: true };
     await d.insert(t.retailer).values({ id: `ret_demo_${s.slug}`, slug: s.slug, ...row }).onConflictDoUpdate({ target: t.retailer.slug, set: row });
   }
 }

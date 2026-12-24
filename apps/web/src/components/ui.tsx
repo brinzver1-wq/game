@@ -1,17 +1,21 @@
 'use client';
 import Link from 'next/link';
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react';
+import { type ChangeEvent, createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react';
 import { Icon, type IconName } from './icons.tsx';
 
 type Kind = 'solid' | 'line' | 'quiet' | 'danger' | 'danger-line';
 export function Button({ kind = 'solid', busy, icon, small, wide, children, className = '', ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { kind?: Kind; busy?: boolean; icon?: IconName; small?: boolean; wide?: boolean }) {
-  return <button type="button" {...p} className={`btn ${kind} ${small ? 'sm' : ''} ${wide ? 'wide' : ''} ${className}`} aria-busy={busy || undefined} disabled={p.disabled || busy}>{busy ? <span className="spin" /> : icon && <Icon name={icon} size={20} />}{children}</button>;
+  // A form sent before the page is ready would only reload it, so the send button waits for that moment.
+  const [ready, set] = useState(p.type !== 'submit'); useEffect(() => set(true), []);
+  return <button type="button" {...p} className={`btn ${kind} ${small ? 'sm' : ''} ${wide ? 'wide' : ''} ${className}`} aria-busy={busy || undefined} data-early={!ready && !p.disabled ? '' : undefined} disabled={p.disabled || busy || !ready}>{busy ? <span className="spin" /> : icon && <Icon name={icon} size={20} />}{children}</button>;
 }
 export function IconButton({ name, label, float, className = '', size, ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { name: IconName; label: string; float?: boolean; size?: number }) {
   return <button type="button" {...p} className={`btn icon ${float ? 'float' : 'quiet'} ${className}`} aria-label={label} title={label}><Icon name={name} size={size} /></button>;
 }
 export function Field({ label, hint, error, unit, className = '', ...p }: InputHTMLAttributes<HTMLInputElement> & { label: ReactNode; hint?: ReactNode; error?: string | null; unit?: string }) {
-  const id = useId(), by = [hint && `${id}h`, error && `${id}e`].filter(Boolean).join(' ') || undefined, box = <input id={id} aria-describedby={by} aria-invalid={!!error || undefined} {...p} className="input" />;
+  const id = useId(), ref = useRef<HTMLInputElement>(null), by = [hint && `${id}h`, error && `${id}e`].filter(Boolean).join(' ') || undefined, box = <input ref={ref} id={id} aria-describedby={by} aria-invalid={!!error || undefined} {...p} className="input" />;
+  // Keeps what someone typed, or a password manager filled in, before the page was ready.
+  useEffect(() => { const el = ref.current; if (el && typeof p.value === 'string' && el.value !== p.value) p.onChange?.({ target: el, currentTarget: el } as ChangeEvent<HTMLInputElement>); }, []);
   return <div className={`field ${className}`}><label htmlFor={id}>{label}</label>{unit ? <span className="unit">{box}<span>{unit}</span></span> : box}{hint && <span className="hint" id={`${id}h`}>{hint}</span>}{error && <span className="error" id={`${id}e`} role="alert">{error}</span>}</div>;
 }
 export function Slider({ label, value, min, max, step = 1, onChange, onRest, text, ends }: { label: string; value: number; min: number; max: number; step?: number; onChange: (v: number) => void; onRest?: () => void; text?: string; ends?: [string, string] }) {
@@ -19,7 +23,9 @@ export function Slider({ label, value, min, max, step = 1, onChange, onRest, tex
   return <div><label className="sr" htmlFor={id}>{label}</label><input id={id} type="range" className="slider" min={min} max={max} step={step} value={value} aria-valuetext={text} style={{ '--at': `${((value - min) / (max - min)) * 100}%` }} onChange={(e) => onChange(Number(e.target.value))} onPointerUp={onRest} onKeyUp={onRest} />{ends && <div className="row between small muted" style={{ marginTop: -4 }}><span>{ends[0]}</span><span>{ends[1]}</span></div>}</div>;
 }
 export function Check({ checked, onChange, children, required, name }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode; required?: boolean; name?: string }) {
-  return <label className="check"><input type="checkbox" name={name} checked={checked} required={required} onChange={(e) => onChange(e.target.checked)} /><span>{children}</span></label>;
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (ref.current && ref.current.checked !== checked) onChange(ref.current.checked); }, []);
+  return <label className="check"><input ref={ref} type="checkbox" name={name} checked={checked} required={required} onChange={(e) => onChange(e.target.checked)} /><span>{children}</span></label>;
 }
 export function Switch({ checked, onChange, children, disabled }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode; disabled?: boolean }) {
   return <label className="switch"><span>{children}</span><input type="checkbox" role="switch" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} /></label>;

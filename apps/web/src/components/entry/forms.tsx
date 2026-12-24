@@ -20,9 +20,9 @@ export function SignUp({ next }: { next: string }) {
   const [v, set] = useState({ name: '', email: '', password: '' }), [adult, setAdult] = useState(false);
   const f = useAuthForm(() => authClient.signUp.email({ ...v, adultConfirmedAt: new Date() }), () => location.assign(next));
   return <form className="stack" onSubmit={f.submit} style={{ '--gap': '18px' }}>
-    <Field label="Name" autoComplete="name" required maxLength={80} value={v.name} onChange={(e) => set({ ...v, name: e.target.value })} />
-    <Field label="Email address" type="email" autoComplete="email" inputMode="email" required value={v.email} onChange={(e) => set({ ...v, email: e.target.value })} />
-    <Field label="Password" type="password" autoComplete="new-password" required minLength={10} maxLength={200} hint="At least 10 characters" value={v.password} onChange={(e) => set({ ...v, password: e.target.value })} />
+    <Field label="Name" autoComplete="name" required maxLength={80} value={v.name} onChange={(e) => set((o) => ({ ...o, name: e.target.value }))} />
+    <Field label="Email address" type="email" autoComplete="email" inputMode="email" required value={v.email} onChange={(e) => set((o) => ({ ...o, email: e.target.value }))} />
+    <Field label="Password" type="password" autoComplete="new-password" required minLength={10} maxLength={200} hint="At least 10 characters" value={v.password} onChange={(e) => set((o) => ({ ...o, password: e.target.value }))} />
     <Check checked={adult} onChange={setAdult} required name="adult">I am 18 or older. BODY ID stores body measurements, so accounts are for adults only.</Check>
     {f.error && <Notice kind="bad" icon="warn">{f.error}</Notice>}
     <Button type="submit" busy={f.busy} wide>Create account</Button>
@@ -33,8 +33,8 @@ export function SignUp({ next }: { next: string }) {
 export function LogIn({ next }: { next: string }) {
   const [v, set] = useState({ email: '', password: '' }), f = useAuthForm(() => authClient.signIn.email(v), () => location.assign(next));
   return <form className="stack" onSubmit={f.submit} style={{ '--gap': '18px' }}>
-    <Field label="Email address" type="email" autoComplete="username" inputMode="email" required value={v.email} onChange={(e) => set({ ...v, email: e.target.value })} />
-    <Field label="Password" type="password" autoComplete="current-password" required value={v.password} onChange={(e) => set({ ...v, password: e.target.value })} />
+    <Field label="Email address" type="email" autoComplete="username" inputMode="email" required value={v.email} onChange={(e) => set((o) => ({ ...o, email: e.target.value }))} />
+    <Field label="Password" type="password" autoComplete="current-password" required value={v.password} onChange={(e) => set((o) => ({ ...o, password: e.target.value }))} />
     {f.error && <Notice kind="bad" icon="warn">{f.error}</Notice>}
     <Button type="submit" busy={f.busy} wide>Log in</Button>
     <p className="row between wrap"><Link className="link" href="/forgot">Forgot your password?</Link><Link className="link" href={withNext('/signup', next)}>Create an account</Link></p>
