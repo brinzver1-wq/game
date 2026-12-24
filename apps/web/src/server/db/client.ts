@@ -13,9 +13,10 @@ const migrationsFolder = path.join(env.root, 'apps', 'web', 'drizzle');
 async function open(): Promise<Db> {
   if (env.databaseUrl) {
     const [{ default: postgres }, { drizzle }, { migrate }] = await Promise.all([import('postgres'), import('drizzle-orm/postgres-js'), import('drizzle-orm/postgres-js/migrator')]);
-    const db = drizzle(postgres(env.databaseUrl, { max: 10, onnotice: () => {} }), { schema });
-    await migrate(db, { migrationsFolder });
-    return db as unknown as Db;
+    // Several servers may start at the same moment, so only one of them migrates while the others wait.
+    const one = postgres(env.databaseUrl, { max: 1, onnotice: () => {} });
+    try { await one`select pg_advisory_lock(727274)`; await migrate(drizzle(one), { migrationsFolder }); } finally { await one.end(); }
+    return drizzle(postgres(env.databaseUrl, { max: 10, onnotice: () => {} }), { schema }) as unknown as Db;
   }
   const [{ PGlite }, { drizzle }, { migrate }] = await Promise.all([import('@electric-sql/pglite'), import('drizzle-orm/pglite'), import('drizzle-orm/pglite/migrator')]);
   const memory = process.env.BODYID_DB === 'memory', dir = path.join(env.dataDir, 'postgres');

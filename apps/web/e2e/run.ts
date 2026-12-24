@@ -6,7 +6,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Browser, BrowserContextOptions, Page } from 'playwright';
 import { fileFrom, whereTo } from '../../mobile/src/links.ts';
@@ -98,7 +98,7 @@ const journeys: Record<string, { options: BrowserContextOptions; run: (v: Visito
     });
     await v.step('opens the shop outside and stays usable', async (p) => {
       await p.goto(`${APP}/discover?store=ret_demo_norrvik`); await p.getByText('Everyday tee').first().click(); await p.waitForURL('**/try/**'); let outside = ''; await p.route(`${NORRVIK}/**`, (r) => { if (r.request().isNavigationRequest()) { outside = r.request().url(); return r.fulfill({ status: 204 }); } return r.continue(); });
-      const b = p.getByRole('button', { name: 'Open at Norrvik' }); await b.click(); await p.waitForTimeout(500); expect(whereTo(outside, APP) === 'browser' && outside.includes('/p/'), `the shop page was not opened: ${outside}`); await p.locator('button:not([disabled])', { hasText: 'Open at Norrvik' }).waitFor({ timeout: 6000 });
+      const b = p.getByRole('button', { name: 'Open at Norrvik' }); await b.click(); await p.waitForTimeout(500); expect(whereTo(outside, APP) === 'browser' && outside.includes('/p/'), `the shop page was not opened: ${outside}`); await p.locator('button:not([disabled])', { hasText: 'Open at Norrvik' }).waitFor();
     });
   } },
 
@@ -125,7 +125,9 @@ const journeys: Record<string, { options: BrowserContextOptions; run: (v: Visito
 await start();
 const want = process.argv[2]?.toLowerCase(), chosen = Object.entries(journeys).filter(([n]) => !want || n.includes(want)), t0 = Date.now(), browser = await launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 try {
-  await Promise.all(chosen.map(async ([name, j]) => { const ctx = await browser.newContext(j.options), v = new Visitor(name, ctx, j.options.viewport!.width); v.page = await ctx.newPage(); await j.run(v, browser).catch((e) => { failed.push(name); console.log(`  FAIL ${name}: ${(e as Error).message}`); }); await ctx.close().catch(() => {}); }));
+  // Without a graphics card every browser needs most of a processor core for the 3D view.
+  const lanes = Math.max(1, Math.min(chosen.length, Math.floor(availableParallelism() * 0.75)));
+  await Promise.all(Array.from({ length: lanes }, async () => { for (let next = chosen.shift(); next; next = chosen.shift()) { const [name, j] = next; const ctx = await browser.newContext(j.options), v = new Visitor(name, ctx, j.options.viewport!.width); v.page = await ctx.newPage(); await j.run(v, browser).catch((e) => { failed.push(name); console.log(`  FAIL ${name}: ${(e as Error).message}`); }); await ctx.close().catch(() => {}); } }));
 } finally { await browser.close(); stop(); }
 console.log(`\n${passed} steps passed, ${failed.length} failed, ${((Date.now() - t0) / 1000).toFixed(0)} s`);
 process.exit(failed.length ? 1 : 0);
