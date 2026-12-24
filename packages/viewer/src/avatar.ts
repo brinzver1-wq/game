@@ -2,15 +2,8 @@ import * as THREE from 'three';
 import type { BodyAsset } from '@bodyid/engine/body/asset';
 import type { BodyMesh } from '@bodyid/engine/body/model';
 import { smoothNormals } from '@bodyid/engine/glb';
-import { HairView, scalpWeight, type HairStyle } from './hair.ts';
-
-export interface AvatarLook {
-  skin: string;
-  hair: string;
-  hairStyle: HairStyle;
-  eyes: string;
-}
-export const DEFAULT_LOOK: AvatarLook = { skin: '#c68f6d', hair: '#2b1d16', hairStyle: 'short', eyes: '#5b4330' };
+import { HairView, scalpWeight } from './hair.ts';
+import { DEFAULT_LOOK, type AvatarLook } from './look-types.ts';
 
 export interface AvatarTextures { skinMasks: THREE.Texture; layerMask: THREE.Texture }
 

@@ -3,10 +3,8 @@ import * as THREE from 'three';
 import { buildSdf, sampleSdf, type Sdf } from '@bodyid/engine/cloth/sdf';
 import type { BodyAsset } from '@bodyid/engine/body/asset';
 import type { BodyMesh } from '@bodyid/engine/body/model';
+import type { HairStyle } from './look-types.ts';
 
-export const HAIR_STYLES = ['shaved', 'crop', 'short', 'curly', 'bob', 'long', 'bun'] as const;
-export type HairStyle = (typeof HAIR_STYLES)[number];
-export const HAIR_LABEL: Record<HairStyle, string> = { shaved: 'Shaved', crop: 'Crop', short: 'Short', curly: 'Curly', bob: 'Bob', long: 'Long', bun: 'Bun' };
 const STYLE: Record<Exclude<HairStyle, 'shaved'>, { n: number; len: number; seg: number; width: number; lift: number; stiff: number; curl: number; spread: number }> = {
   crop: { n: 1700, len: 2.8, seg: 3, width: 1.5, lift: 0.45, stiff: 0.9, curl: 0, spread: 0.5 },
   short: { n: 1100, len: 7, seg: 6, width: 2, lift: 1.3, stiff: 0.8, curl: 0, spread: 0.22 },

@@ -1,0 +1,33 @@
+{
+  "name": "@bodyid/web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "next dev -p 3000",
+    "build": "next build",
+    "start": "next start -p 3000",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@bodyid/engine": "*",
+    "@bodyid/viewer": "*",
+    "@electric-sql/pglite": "^0.6.4",
+    "@fontsource-variable/archivo": "^5.3.1",
+    "@fontsource-variable/instrument-sans": "^5.3.1",
+    "better-auth": "^1.7.32",
+    "drizzle-orm": "^0.45.4",
+    "next": "^16.5.3",
+    "postgres": "^3.4.7",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sharp": "^0.35.6",
+    "three": "^0.188.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "drizzle-kit": "^0.31.11"
+  }
+}
