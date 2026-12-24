@@ -1,6 +1,6 @@
 /** Hair as layered strand ribbons that start on the scalp, follow a combing direction and fall with gravity. */
 import * as THREE from 'three';
-import { bodyNormals, grownSdf } from '@bodyid/engine/cloth/grow';
+import { bodyNormals, grownSdf, neighbours } from '@bodyid/engine/cloth/grow';
 import { buildSdf, closestTri, sampleSdf, type Sdf } from '@bodyid/engine/cloth/sdf';
 import type { BodyAsset } from '@bodyid/engine/body/asset';
 import type { BodyMesh } from '@bodyid/engine/body/model';
@@ -12,7 +12,7 @@ const STYLE: Record<Exclude<HairStyle, 'shaved'>, { n: number; len: number; seg:
   curly: { n: 1500, len: 6, seg: 12, width: 1.15, lift: 1.7, stiff: 0.88, curl: 0.75, spread: 0.9 },
   bob: { n: 760, len: 27, seg: 18, width: 2.5, lift: 0.8, stiff: 0.3, curl: 0, spread: 0.07 },
   long: { n: 760, len: 47, seg: 24, width: 2.7, lift: 0.8, stiff: 0.25, curl: 0.12, spread: 0.07 },
-  bun: { n: 620, len: 15, seg: 9, width: 2.2, lift: 0.22, stiff: 0.95, curl: 0, spread: 0.04 },
+  bun: { n: 900, len: 15, seg: 9, width: 2.2, lift: 0.22, stiff: 0.95, curl: 0, spread: 0.04 },
 };
 
 /** Styles that are long enough to touch the clothes. */
@@ -20,18 +20,28 @@ export const REACHES: ReadonlySet<HairStyle> = new Set(['bob', 'long']);
 /** A garment as hair feels it: its points, the highest of them, and which ones belong to a hood. */
 export interface Cloth { pos: Float32Array; top: number; hood: [from: number, to: number] | null }
 
+const earsOf = new WeakMap<BodyAsset, Uint8Array>();
+/** 1 for the points that form the ears. They sit much closer together than those of the head around them, and are the same on every body. */
+function ears(asset: BodyAsset): Uint8Array {
+  const known = earsOf.get(asset); if (known) return known;
+  const { at, nb } = neighbours(asset), P = asset.base, ear = new Uint8Array(asset.verts), o = (asset.joints.length * 2 + asset.extra.indexOf('joint-l-eye')) * 3, eyeY = asset.jointBase[o + 1], eyeZ = asset.jointBase[o + 2], u = (P[asset.landmarks.top * 3 + 1] - eyeY) / 11.6;
+  for (let v = 0; v < asset.verts; v++) {
+    const x = Math.abs(P[v * 3]) / u, y = (P[v * 3 + 1] - eyeY) / u, z = (P[v * 3 + 2] - eyeZ) / u; if (x < 5 || y < -5 || y > 1.6 || z < -10 || z > -4) continue;
+    let edges = 0; for (let e = at[v]; e < at[v + 1]; e++) edges += Math.hypot(P[v * 3] - P[nb[e] * 3], P[v * 3 + 1] - P[nb[e] * 3 + 1], P[v * 3 + 2] - P[nb[e] * 3 + 2]);
+    if (edges / (at[v + 1] - at[v]) < 0.6 * u) ear[v] = 1;
+  }
+  earsOf.set(asset, ear); return ear;
+}
 /** 0-1 per body vertex: where hair grows. Measured on the head itself, so it follows every head size. */
-export function scalpWeight(b: BodyMesh): Float32Array {
-  const w = new Float32Array(b.pos.length / 3), eye = b.joints['joint-l-eye'], top = b.landmarks.top, u = (top[1] - eye[1]) / 11.6, cz = (top[2] + b.joints.head[2]) / 2;
+export function scalpWeight(asset: BodyAsset, b: BodyMesh): Float32Array {
+  const w = new Float32Array(b.pos.length / 3), bare = ears(asset), eye = b.joints['joint-l-eye'], top = b.landmarks.top, u = (top[1] - eye[1]) / 11.6, cz = (top[2] + b.joints.head[2]) / 2;
   const sm = (a: number, c: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (c - a))); return t * t * (3 - 2 * t); };
   for (let i = 0; i < w.length; i++) {
     const x = Math.abs(b.pos[i * 3]) / u, y = (b.pos[i * 3 + 1] - eye[1]) / u, z = (b.pos[i * 3 + 2] - cz) / u;
-    if (y < -9) continue;
+    if (y < -9 || bare[i]) continue;
     // Hairline height over the eyes: high on the forehead, down in front of the ears, lowest at the nape.
     const front = 6.1 - 0.035 * x * x, line = z > 5.2 ? front : z > 1.6 ? front - (5.2 - z) * (x > 5 ? 1.9 : 0) - (x > 5.6 ? 0.8 : 0) : z > -1.2 ? -0.6 + (z + 1.2) * 0.9 : -5.6 - Math.max(0, 1 - x / 5) * 0.8;
-    // Ears stay bare.
-    const ear = z > -1.6 && z < 2.2 && y < 2.4 && x > 6.9 ? 0 : 1;
-    w[i] = sm(line - 0.6, line + 0.5, y) * ear;
+    w[i] = sm(line - 0.6, line + 0.5, y);
   }
   return w;
 }
@@ -77,16 +87,19 @@ export class HairView {
     const o = STYLE[style], P = b.pos, T = b.tris, reach = style === 'long' ? 62 : 34, yMin = b.height - reach, skin = buildSdf(P, T, 1, { yMin }), s = new Float64Array(4);
     // Long hair falls over the clothes. A bob ends where it touches them, and so does all hair that hangs into a hood.
     const near = REACHES.has(style) ? cloth.filter((c) => c.top > yMin + 4) : [], clothes = near.length ? this.dressed(b, skin, near, yMin) : null, hood = near.some((c) => c.hood), over = style === 'long' && !hood, sdf = clothes && over ? clothes.sdf : skin, end = clothes && !over ? clothes.on : null;
+    // Short and tied hair is trimmed around the ears, everything else falls over them.
+    const ear = ears(this.asset), trim = style === 'crop' || style === 'short' || style === 'bun', onEar = (t: number) => t >= 0 && !!(ear[T[t]] || ear[T[t + 1]] || ear[T[t + 2]]);
     let seed = 4242; const r = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
     // Triangles of the scalp, weighted by area.
     const list: number[] = [], cum: number[] = []; let total = 0;
-    for (let t = 0; t < T.length; t += 3) { const k = (scalp[T[t]] + scalp[T[t + 1]] + scalp[T[t + 2]]) / 3; if (k < 0.45) continue; const [a, c, d] = [T[t] * 3, T[t + 1] * 3, T[t + 2] * 3], u = [0, 1, 2].map((q) => P[c + q] - P[a + q]), v = [0, 1, 2].map((q) => P[d + q] - P[a + q]); total += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]); list.push(t); cum.push(total); }
+    for (let t = 0; t < T.length; t += 3) { const k = (scalp[T[t]] + scalp[T[t + 1]] + scalp[T[t + 2]]) / 3; if (k < 0.45 || (trim && onEar(t))) continue; const [a, c, d] = [T[t] * 3, T[t + 1] * 3, T[t + 2] * 3], u = [0, 1, 2].map((q) => P[c + q] - P[a + q]), v = [0, 1, 2].map((q) => P[d + q] - P[a + q]); total += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]); list.push(t); cum.push(total); }
     const pos: number[] = [], nor: number[] = [], uv: number[] = [], col: number[] = [], idx: number[] = [];
     const top = b.landmarks.top, scale = b.height / 172, crown = [0, top[1] - 1.5, top[2] - 5], knot = [0, top[1] - 3.2 * scale, top[2] - 11.4 * scale], step = (o.len * scale) / o.seg, part = 1.6;
     for (let i = 0; i < o.n; i++) {
       const want = (i + r()) / o.n * total; let lo = 0, hi = cum.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] < want) lo = m + 1; else hi = m; }
       const t = list[lo]; let a = r(), c = r(); if (a + c > 1) { a = 1 - a; c = 1 - c; }
       const p = [0, 1, 2].map((q) => P[T[t] * 3 + q] * (1 - a - c) + P[T[t + 1] * 3 + q] * a + P[T[t + 2] * 3 + q] * c);
+      if (style === 'bun' && p[1] < b.joints['joint-l-eye'][1] + scale && p[2] > (top[2] + b.joints.head[2]) / 2 + 1.4 * scale) continue; // no sideburns, they would be combed across the ear
       sampleSdf(sdf, p[0], p[1], p[2], s); let gl = Math.hypot(s[1], s[2], s[3]) || 1; let n = [s[1] / gl, s[2] / gl, s[3] / gl];
       // Combing direction at the root.
       let d: number[]; const side = p[0] - part > 0 ? 1 : -1, back = (top[2] - p[2]) / 9;
@@ -103,7 +116,7 @@ export class HairView {
       for (let k = 0; k <= steps; k++) {
         const f = k / steps; sampleSdf(sdf, q[0], q[1], q[2], s); gl = Math.hypot(s[1], s[2], s[3]); if (gl > 0.2) n = [s[1] / gl, s[2] / gl, s[3] / gl];
         const off = layer * Math.min(1, f * 3.2 + 0.15); if (s[0] < off && gl > 0.2) for (let e = 0; e < 3; e++) q[e] += n[e] * (off - s[0]);
-        const stop = q[1] < cut || (k > 2 && !!end?.(q[0], q[1], q[2]));
+        const stop = q[1] < cut || (k > 2 && !!end?.(q[0], q[1], q[2])) || (trim && k > 0 && onEar(closestTri(sdf, q[0], q[1], q[2])));
         const dl = Math.hypot(d[0], d[1], d[2]) || 1, dir = d.map((v) => v / dl); let x = [dir[1] * n[2] - dir[2] * n[1], dir[2] * n[0] - dir[0] * n[2], dir[0] * n[1] - dir[1] * n[0]]; const xl = Math.hypot(x[0], x[1], x[2]) || 1; x = x.map((v) => v / xl);
         const wd = w0 * (k === 0 ? 0.8 : 1 - f * 0.25), turn = phase + f * (style === 'curly' ? 15 : 7), sway = o.curl ? Math.sin(turn) * o.curl * Math.min(1, f * 4) : 0, out = style === 'curly' ? Math.cos(turn) * o.curl * Math.min(1, f * 4) : 0;
         for (const g of [-1, 1]) { pos.push(q[0] + x[0] * (g * wd * 0.5 + sway) + n[0] * out, q[1] + x[1] * (g * wd * 0.5 + sway) + n[1] * out, q[2] + x[2] * (g * wd * 0.5 + sway) + n[2] * out); const nx = n.map((v, e) => v + x[e] * g * 0.35), nl = Math.hypot(nx[0], nx[1], nx[2]); nor.push(nx[0] / nl, nx[1] / nl, nx[2] / nl); uv.push(g * 0.5 + 0.5, f * 0.98 + 0.01); const c2 = tone * (0.55 + 0.45 * Math.min(1, f * 2.2 + layer * 0.35)); col.push(c2, c2, c2); }

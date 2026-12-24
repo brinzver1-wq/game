@@ -141,7 +141,7 @@ export class AvatarView {
       for (let a = 0; a < 3; a++) { P[i * 3 + a] = b.pos[v + a] - N[v + a] * k; Q[i * 3 + a] = N[v + a]; }
     }
     p.needsUpdate = nrm.needsUpdate = true;
-    const sc = this.body.geometry.attributes.scalp as THREE.BufferAttribute; this.scalp = scalpWeight(b);
+    const sc = this.body.geometry.attributes.scalp as THREE.BufferAttribute; this.scalp = scalpWeight(this.asset, b);
     for (let i = 0; i < render.n; i++) (sc.array as Float32Array)[i] = this.scalp[render.vert[i]];
     sc.needsUpdate = true;
     if (o.hair !== false) this.restyle();
