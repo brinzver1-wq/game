@@ -69,6 +69,10 @@ describe('body data', () => {
     await me.app('PUT', '/body', { input: BODY, consent: true }); expect((await me.auth('/delete-user', { password: 'wrong password!' })).status).toBeGreaterThanOrEqual(400); expect((await me.auth('/delete-user', { password: 'correct horse battery' })).status).toBe(200);
     const d = await db(); for (const table of [t.bodyProfile, t.consent, t.session, t.account, t.savedOutfit, t.tryOnSession, t.tryOnJob]) expect(await d.select().from(table).where(eq(table.userId, userId))).toHaveLength(0); expect(await d.select().from(t.user).where(eq(t.user.id, userId))).toHaveLength(0); expect(filesOf(userId)).toHaveLength(0);
   });
+  it('never reaches the server log through a database error', async () => {
+    const { clean } = await import('../src/server/log.ts'), e = await (await db()).insert(t.user).values({ id: 'usr_copy', name: 'Private Name', email: 'log@example.com' }).then(async () => (await db()).insert(t.user).values({ id: 'usr_copy2', name: 'Private Name', email: 'log@example.com' })).then(() => null, (x: Error) => x);
+    expect(e!.message).toContain('log@example.com'); for (const v of [clean(e), clean(e!.stack)]) { expect(v).toContain('Failed query: insert into "user"'); expect(v).not.toMatch(/log@example|Private Name/); } expect(clean(e)).toMatch(/Reason: 23505 duplicate key/); await (await db()).delete(t.user).where(eq(t.user.id, 'usr_copy'));
+  });
   it('is cleaned up automatically', async () => {
     const g = new Browser(); await g.auth('/sign-in/anonymous', {}); await g.app('POST', '/body/demo', { body: 'ida' }); expect((await sweep()).guests).toBe(0); expect((await sweep(Date.now() + 3 * 86_400_000)).guests).toBe(1); expect((await g.app('GET', '/me')).status).toBe(401);
   });

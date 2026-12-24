@@ -2,6 +2,7 @@ import 'server-only';
 import { z } from 'zod';
 import { auth } from './auth.ts';
 import { env } from './env.ts';
+import { clean } from './log.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -18,7 +19,7 @@ export function route<C = unknown>(fn: Handler<C>): Handler<C> {
     try { return await fn(req, ctx); } catch (e) {
       if (e instanceof ApiError) return json({ error: { code: e.code, message: e.message } }, { status: e.status });
       if (e instanceof z.ZodError) { const i = e.issues[0]; return json({ error: { code: 'invalid_input', message: i ? `${i.path.join('.') || 'Input'}: ${i.message}` : 'Invalid input', issues: e.issues.slice(0, 20).map((q) => ({ path: q.path.join('.'), message: q.message })) } }, { status: 400 }); }
-      console.error(`[api] ${req.method} ${new URL(req.url).pathname}`, e instanceof Error ? e.stack : e);
+      console.error(`[api] ${req.method} ${new URL(req.url).pathname}`, clean(e));
       return json({ error: { code: 'internal', message: 'Something went wrong on our side. Please try again.' } }, { status: 500 });
     }
   };

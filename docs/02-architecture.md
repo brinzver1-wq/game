@@ -1,0 +1,148 @@
+# 2. Architecture
+
+## Overview
+
+```mermaid
+flowchart LR
+  subgraph Shop
+    page["Product page<br/>widget.js + button"]
+    feed["Shop server"]
+  end
+  subgraph "BODY ID (one Next.js app)"
+    api["APIs<br/>shopper, shop, console"]
+    worker["3D fit engine<br/>worker threads"]
+    ui["Shopper app + shop console"]
+  end
+  phone["Phone app<br/>(Expo shell)"] --> ui
+  page -- "product id, public key" --> api
+  feed -- "products, secret key" --> api
+  ui --> api
+  api --> worker
+  api --> db[("Postgres")]
+  api --> files[("Encrypted files<br/>disk or S3")]
+  api -. "only if configured and agreed" .-> ext["FASHN, Bodygram"]
+```
+
+| Folder | What it is |
+|---|---|
+| `packages/engine` | Body model, garment patterns, cloth simulation, size advice, outfit rules. No framework, no network. Runs in Node and in the browser |
+| `packages/viewer` | Three.js stage that shows the body and paints the clothes |
+| `apps/web` | Shopper app, shop console, integration guide, all APIs, `widget.js` |
+| `apps/stores` | Two fictional shops. They only use the public integration, like any outside shop would |
+| `apps/mobile` | Phone app: opens links from shops and shows the shopper app |
+
+## From the shop to the try-on and back
+
+```mermaid
+sequenceDiagram
+  participant S as Shop page
+  participant B as BODY ID server
+  participant A as BODY ID app
+  S->>B: public key, product id, colour, size
+  B-->>S: link with a random token (15 minutes, works once)
+  S->>A: opens the link (app if installed, else browser)
+  A->>B: redeems the token
+  Note over A,B: No account yet? The product waits up to 24 hours<br/>while the person signs up and builds a body
+  B-->>A: try-on with this product on the saved body
+  A->>B: "Back to the shop" with chosen size and colour
+  B-->>A: product page address with a second one-time token (10 minutes)
+  A->>S: opens it
+  S->>B: redeems the second token
+  B-->>S: size and colour, nothing else
+```
+
+Neither address contains personal data. The database stores only hashes of the tokens.
+
+## How a 3D try-on is calculated
+
+1. **Body.** Height, weight and tape measurements are turned into the shape numbers of a parametric body. Given
+   measurements are matched within 1 cm. Everything else is estimated and stays marked as an estimate.
+2. **Pattern.** One row of the shop's size chart becomes flat pattern pieces in centimetres. Missing values are filled
+   in from typical proportions and listed for the shopper.
+3. **Simulation.** The pieces are sewn around the body and settle under gravity, layer by layer. Edges keep the length
+   of the pattern, so a small size really is tight.
+4. **Result.** A compact 3D file with two extra values per point: how far the fabric is stretched and how far it is from
+   the skin. The viewer uses them for the fit map.
+5. **Colour and details** are painted in the browser, so changing the colour needs no new simulation.
+
+The **size advice** does not depend on the picture. It compares size chart and body zone by zone, then varies both within
+their uncertainty. "Wins about 6 times out of 10" is the share of those variations in which the same size wins.
+
+Measured on a 4-core cloud machine, one simulation thread: about 2 seconds for one piece (90% under 3.5 s), about
+8 seconds for a complete outfit (longest 9.1 s). The same look on the same body is stored and not calculated again.
+
+## Try-on providers
+
+Everything specific to a vendor stays inside one file that implements this interface:
+
+```ts
+interface TryOnProvider {
+  id: string; kind: '3d' | 'photo'; label: string;
+  demo: boolean;      // no real model runs, the app says so
+  external: boolean;  // personal data leaves our servers, the app asks first
+  available(): boolean;
+  generateTryOn(input: TryOnInput): Promise<{ jobId: string }>;
+  getJobStatus(jobId: string): Promise<ProviderStatus>;
+}
+```
+
+| Provider | Kind | Active when |
+|---|---|---|
+| `drape-3d` | 3D | Always. Our own simulation |
+| `fashn` | Photo | `FASHN_API_KEY` is set |
+| `mock-photo` | Photo | No photo service is set. Watermarked demo |
+
+To add one: create `apps/web/src/server/providers/<name>.ts` and add it to the list in `index.ts`. The first available
+provider of a kind is used. Body scans have the same structure in `providers/body/`.
+
+## Data model
+
+| Table | Content |
+|---|---|
+| `user`, `session`, `account`, `verification` | Login (Better Auth). Sessions store no IP address |
+| `consent` | Every permission given or withdrawn, with text version. Rows are never changed |
+| `body_profile` | One per person. Input, shape, measurements with source, look, fit preference, version |
+| `body_scan` | Photos of a person: encrypted file, expiry date |
+| `retailer`, `retailer_member` | Shop, keys (secret only as a hash), allowed websites, who manages it |
+| `product` | From a shop, or added by one shopper and visible only to them |
+| `handoff` | One press on the button |
+| `connected_store` | Shops a person has used |
+| `try_on_session`, `try_on_job` | What someone is wearing, and each result made for it |
+| `outfit_recommendation`, `saved_outfit`, `wardrobe_item` | Suggestions, saved looks, owned pieces |
+| `event` | Shop statistics. Has no user id by design |
+
+Migrations are in `apps/web/drizzle` and run when the server starts. Several servers can start at once: a database lock
+lets one of them migrate.
+
+## Access rules
+
+- Every shopper query filters by the signed-in user. Something that belongs to someone else answers 404, not 403.
+- A shop's secret key reaches only that shop's products and numbers. The public key works only on registered websites.
+- Changes need a request from our own address (CSRF), and pages have a strict content security policy.
+- Product pictures are fetched by the server. Internal addresses are blocked at the moment of connecting, and redirects
+  are not followed.
+
+These rules are covered by `apps/web/test/access.test.ts`.
+
+## Decisions
+
+| Decision | Reason |
+|---|---|
+| Own 3D engine instead of a paid avatar service | No self-serve API offered a persistent 3D body with garments built from size charts. See [feasibility](01-feasibility.md) |
+| Garments from size charts, not from 3D scans | Shops have size charts. Almost none have usable 3D files |
+| Photo try-on is a second, clearly separated mode | It shows style, not fit |
+| One web app plus a thin phone app | One code base to maintain for one person. The phone app adds links, camera and sharing |
+| Embedded Postgres for development | `npm run dev` works without installing a database. The same tests also run on a real server |
+| Rule-based outfit suggestions | Every suggestion has a reason and a real product. A language model can be added later |
+
+## Known limits
+
+- **Shape.** Garments are templates with the product's measurements. Unusual cuts, linings, darts and prints from photos
+  are simplified. Shoes are a simple shape without a fit check. Bags, watches, glasses, hats and accessories are shown
+  as pictures.
+- **Fabric.** Drape settings were tuned by eye, not measured on fabric.
+- **Uncertainty.** The typical spread of body measurements is an engineering assumption. It has to be checked with real
+  people before the percentages mean much.
+- **Scale.** Simulations run inside the web server and the queue is in memory. A restart fails running jobs, and rate
+  limits count per server. For more traffic, move the worker to its own service with a database queue. The engine also
+  runs in the browser, so the calculation could move to the shopper's device.

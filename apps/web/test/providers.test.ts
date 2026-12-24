@@ -69,6 +69,20 @@ describe('object storage', () => {
   });
 });
 describe('product pictures', () => {
-  it('are never fetched from internal addresses', async () => { const { fetchImage, isPrivateAddress } = await import('../src/server/images.ts'); for (const ip of ['127.0.0.1', '10.1.2.3', '192.168.1.1', '172.20.0.1', '169.254.169.254', '::1', 'fd00::1', '::ffff:10.0.0.1']) expect(isPrivateAddress(ip), ip).toBe(true); expect(isPrivateAddress('93.184.216.34')).toBe(false); expect(await fetchImage('https://localhost/x.png')).toBeNull(); expect(await fetchImage('http://169.254.169.254/latest/meta-data')).toBeNull(); expect(await fetchImage('file:///etc/passwd')).toBeNull(); });
+  it('are never fetched from internal addresses', async () => {
+    const { fetchImage, isPrivateAddress } = await import('../src/server/images.ts');
+    for (const ip of ['127.0.0.1', '10.1.2.3', '192.168.1.1', '172.20.0.1', '169.254.169.254', '100.64.0.1', '::', '::1', 'fd00::1', 'fe80::1', '::ffff:10.0.0.1', '::ffff:7f00:1', '64:ff9b::a00:1', '2002:a00:1::', 'nonsense']) expect(isPrivateAddress(ip), ip).toBe(true);
+    for (const ip of ['93.184.216.34', '2606:2800:220:1:248:1893:25c8:1946']) expect(isPrivateAddress(ip), ip).toBe(false);
+    // The name is checked at the moment of connecting: this server must never see a visitor.
+    let visits = 0; const trap = createServer().on('connection', () => { visits++; }); await new Promise<void>((r) => trap.listen(0, r)); const { port } = trap.address() as AddressInfo;
+    for (const u of [`https://localhost:${port}/x.png`, `https://127.0.0.1:${port}/x.png`, `https://[::1]:${port}/x.png`, `https://[::ffff:127.0.0.1]:${port}/x.png`, `https://2130706433:${port}/x.png`, `http://localhost:${port}/x.png`, 'file:///etc/passwd', 'nonsense']) expect(await fetchImage(u), u).toBeNull();
+    expect(visits).toBe(0); await new Promise((r) => trap.close(r));
+  });
+  it('are loaded with limits, and redirects are not followed', async () => {
+    const png = await jpeg(), shop = createServer((q, r) => { if (q.url === '/ok.jpg') { r.writeHead(200, { 'content-type': 'image/jpeg' }); r.end(png); } else if (q.url === '/moved.jpg') { r.writeHead(302, { location: '/ok.jpg' }); r.end(); } else if (q.url === '/huge.jpg') { r.writeHead(200, { 'content-type': 'image/jpeg' }); const more = () => { while (!r.destroyed && r.write(Buffer.alloc(1 << 20))); }; r.on('drain', more); more(); } else { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<p>'); } });
+    await new Promise<void>((r) => shop.listen(0, '127.0.0.1', r)); const base = `http://127.0.0.1:${(shop.address() as AddressInfo).port}`, old = process.env.DEMO_NORRVIK_URL; process.env.DEMO_NORRVIK_URL = base; vi.resetModules();
+    const { fetchImage } = await import('../src/server/images.ts'); expect(await fetchImage(`${base}/ok.jpg`)).toMatchObject({ mime: 'image/jpeg' }); for (const f of ['moved.jpg', 'huge.jpg', 'page.html']) expect(await fetchImage(`${base}/${f}`), f).toBeNull();
+    if (old === undefined) delete process.env.DEMO_NORRVIK_URL; else process.env.DEMO_NORRVIK_URL = old; vi.resetModules(); shop.closeAllConnections(); await new Promise((r) => shop.close(r));
+  });
   it('give the fabric colour, not the background', async () => { const { mainColour } = await import('../src/server/images.ts'), svg = '<svg width="400" height="500" xmlns="http://www.w3.org/2000/svg"><rect width="400" height="500" fill="#f4f4f4"/><rect x="100" y="90" width="200" height="320" rx="20" fill="#7a2230"/><rect x="180" y="150" width="40" height="30" fill="#ffffff"/></svg>'; const c = await mainColour(await sharp(Buffer.from(svg)).png().toBuffer()); const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)); expect(Math.hypot(r - 0x7a, g - 0x22, b - 0x30)).toBeLessThan(14); });
 });

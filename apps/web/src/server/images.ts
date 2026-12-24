@@ -1,33 +1,38 @@
 /** Loads product pictures on the server, for photo try-on and colour detection. */
 import 'server-only';
-import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
+import { lookup } from 'node:dns';
+import { request as http } from 'node:http';
+import { request as https } from 'node:https';
+import { BlockList, isIP, type LookupFunction } from 'node:net';
 import sharp from 'sharp';
 import type { ProductColour } from './db/schema.ts';
 import type { ProductRow } from './engine.ts';
 import { env } from './env.ts';
 import { files, userKey } from './storage.ts';
 
-export const isPrivateAddress = (ip: string): boolean => {
-  const v4 = ip.replace(/^::ffff:/i, '');
-  if (isIP(v4) === 4) { const [a, b] = v4.split('.').map(Number); return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && (b === 168 || b === 0)) || (a === 198 && (b === 18 || b === 19)); }
-  const v6 = ip.toLowerCase(); return v6 === '::' || v6 === '::1' || /^f[cde]/.test(v6) || v6.startsWith('ff') || v6.startsWith('64:ff9b');
-};
+/** Everything that is not the public internet: local, private and reserved networks, and IPv6 forms that can carry such an address. */
+const CLOSED = new BlockList();
+for (const net of ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.0.0.0/24', '192.0.2.0/24', '192.88.99.0/24', '192.168.0.0/16', '198.18.0.0/15', '198.51.100.0/24', '203.0.113.0/24', '224.0.0.0/4', '240.0.0.0/4']) { const [ip, bits] = net.split('/'); CLOSED.addSubnet(ip, Number(bits), 'ipv4'); }
+for (const net of ['::/127', '64:ff9b::/96', '64:ff9b:1::/48', '100::/64', '2001::/23', '2001:db8::/32', '2002::/16', 'fc00::/7', 'fe80::/10', 'ff00::/8']) { const [ip, bits] = net.split('/'); CLOSED.addSubnet(ip, Number(bits), 'ipv6'); }
+export const isPrivateAddress = (ip: string): boolean => { const v = isIP(ip); return !v || CLOSED.check(ip, v === 4 ? 'ipv4' : 'ipv6'); };
+/** Runs while the connection is being made, so an address cannot change between the check and the download. */
+const publicOnly: LookupFunction = (host, options, done) => lookup(host, { ...options, all: true }, (e, found) => {
+  if (e || !found.length || found.some((a) => isPrivateAddress(a.address))) done(e ?? new Error('Not a public address'), []);
+  else if (options.all) done(null, found); else done(null, found[0].address, found[0].family);
+});
 const MAX = 12 * 1024 * 1024;
-/** Fetches a public image. Refuses internal addresses and redirects, so a product feed cannot be used to probe our network. */
-export async function fetchImage(url: string): Promise<{ data: Uint8Array; mime: string } | null> {
-  try {
-    const u = new URL(url), local = !env.production && Object.values(env.demoStores).some((s) => new URL(s).origin === u.origin);
-    if (!local) {
-      if (u.protocol !== 'https:') return null;
-      const found = await lookup(u.hostname, { all: true }); if (!found.length || found.some((a) => isPrivateAddress(a.address))) return null;
-    }
-    const r = await fetch(u, { redirect: 'error', signal: AbortSignal.timeout(12_000), headers: { accept: 'image/*' } }), mime = r.headers.get('content-type')?.split(';')[0] ?? '';
-    if (!r.ok || !/^image\/(jpeg|png|webp|avif)$/.test(mime) || Number(r.headers.get('content-length') ?? 0) > MAX || !r.body) return null;
-    const parts: Uint8Array[] = []; let n = 0;
-    for await (const c of r.body as unknown as AsyncIterable<Uint8Array>) { n += c.length; if (n > MAX) return null; parts.push(c); }
-    return { data: Buffer.concat(parts), mime };
-  } catch { return null; }
+/** Fetches a public image. Refuses internal addresses and does not follow redirects, so a product feed cannot be used to reach our own network. */
+export function fetchImage(url: string): Promise<{ data: Uint8Array; mime: string } | null> {
+  return new Promise((done) => {
+    const u = URL.parse(url), local = !!u && !env.production && Object.values(env.demoStores).some((s) => new URL(s).origin === u.origin), host = u?.hostname.replace(/^\[|\]$/g, '') ?? '';
+    if (!u || (!local && (u.protocol !== 'https:' || (isIP(host) && isPrivateAddress(host))))) return done(null);
+    const q = (u.protocol === 'https:' ? https : http)(u, { signal: AbortSignal.timeout(12_000), headers: { accept: 'image/*', 'user-agent': 'product-image-loader/1.0' }, ...(!local && { lookup: publicOnly }) }, (r) => {
+      const mime = r.headers['content-type']?.split(';')[0] ?? '', parts: Uint8Array[] = [], stop = () => { r.destroy(); done(null); }; let n = 0;
+      if (r.statusCode !== 200 || !/^image\/(jpeg|png|webp|avif)$/.test(mime) || Number(r.headers['content-length'] ?? 0) > MAX) return stop();
+      r.on('data', (c: Uint8Array) => { n += c.length; if (n > MAX) stop(); else parts.push(c); }); r.on('end', () => done({ data: Buffer.concat(parts), mime })); r.on('error', () => done(null));
+    });
+    q.on('error', () => done(null)); q.end();
+  });
 }
 /** Pictures a shopper uploaded are stored privately; their address inside the app is `/api/app/products/<id>/image`. */
 export const ownImageKey = (p: Pick<ProductRow, 'id' | 'ownerId'>) => userKey(p.ownerId!, 'product', p.id);

@@ -37,6 +37,6 @@ export const env = {
   /** How long body photos are kept before automatic deletion. */
   scanRetentionHours: Number(process.env.SCAN_RETENTION_HOURS ?? 24),
   ios: { teamId: process.env.IOS_TEAM_ID ?? '', bundleId: process.env.IOS_BUNDLE_ID ?? 'com.example.bodyid' },
-  android: { package: process.env.ANDROID_PACKAGE ?? 'com.example.bodyid', fingerprints: (process.env.ANDROID_SHA256_FINGERPRINTS ?? '').split(',').filter(Boolean) },
+  android: { package: process.env.ANDROID_PACKAGE ?? 'com.example.bodyid', fingerprints: (process.env.ANDROID_SHA256_FINGERPRINTS ?? '').split(',').map((f) => f.trim()).filter(Boolean) },
   workers: Math.max(1, Number(process.env.DRAPE_WORKERS ?? 1)),
 };
