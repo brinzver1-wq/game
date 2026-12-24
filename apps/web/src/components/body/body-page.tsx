@@ -10,6 +10,7 @@ import { FIT_LABEL, length, MEASURE, tall, weight, type Units } from '@/lib/meas
 import type { BodyView } from '@/server/services/profile';
 import { Icon } from '../icons.tsx';
 import { StageView, TurnButtons, useBody, useStage } from '../stage.tsx';
+import { Download } from '../app/download.tsx';
 import { Button, Dialog, Field, Segmented, useToast } from '../ui.tsx';
 import { LookFields } from './fields.tsx';
 
@@ -33,7 +34,7 @@ export function BodyPage({ body, guest }: { body: BodyView; guest: boolean }) {
       <section className="stack"><h2>How you like your clothes to fit</h2><div className="chips wrap" role="group" aria-label="Fit preference">{(Object.keys(FIT_LABEL) as (typeof fit)[]).map((f) => <button key={f} type="button" className="chip" aria-pressed={fit === f} onClick={() => { setFit(f); void patch({ fitPreference: f }, 'Size advice now follows this'); }}>{FIT_LABEL[f]}</button>)}</div>
         <div className="triple">{([['top', 'Tops'], ['bottom', 'Trousers'], ['shoes', 'Shoes']] as const).map(([k, l]) => <Field key={k} label={l} maxLength={12} value={usual[k] ?? ''} onChange={(e) => setUsual({ ...usual, [k]: e.target.value || undefined })} onBlur={() => { if ((usual[k] ?? '') !== (body.usualSizes[k] ?? '')) void patch({ usualSizes: usual }, 'Usual sizes saved'); }} />)}</div><p className="small muted">Sizes you usually buy. Shoes start with the size you enter here.</p></section>
       <section className="stack"><h2>Look</h2><LookFields value={avatar} onChange={restyle} /></section>
-      <section className="stack"><h2>Your data</h2><p className="muted">Take your avatar with you as a standard 3D file (GLB), or remove your body completely.</p><div className="row wrap" style={{ '--gap': '8px' }}><a className="btn line" href="/api/app/body/avatar.glb" download><Icon name="download" size={20} />Download avatar</a><Button kind="danger-line" icon="trash" onClick={() => setAsk(true)}>Delete body</Button></div></section>
+      <section className="stack"><h2>Your data</h2><p className="muted">Take your avatar with you as a standard 3D file (GLB), or remove your body completely.</p><div className="row wrap" style={{ '--gap': '8px' }}><Download href="/api/app/body/avatar.glb" name="body-id-avatar.glb">Download avatar</Download><Button kind="danger-line" icon="trash" onClick={() => setAsk(true)}>Delete body</Button></div></section>
     </div>
     <Dialog open={ask} onClose={() => setAsk(false)} title="Delete your body?"><div className="stack"><p>This removes your measurements, photos and every finished try-on picture. Saved looks stay as lists of products. It cannot be undone.</p><div className="row wrap"><Button kind="danger" busy={busy} onClick={remove}>Delete body</Button><Button kind="line" onClick={() => setAsk(false)}>Keep it</Button></div></div></Dialog>
   </div>;

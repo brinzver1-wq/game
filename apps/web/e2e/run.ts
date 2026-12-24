@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Browser, BrowserContextOptions, Page } from 'playwright';
+import { fileFrom, whereTo } from '../../mobile/src/links.ts';
 
 const root = path.resolve(import.meta.dirname, '../../..'), shots = path.join(root, '.data', 'e2e'), APP = 'http://localhost:3000', NORRVIK = 'http://localhost:4001', KIOSK = 'http://localhost:4002';
 mkdirSync(shots, { recursive: true });
@@ -86,6 +87,21 @@ const journeys: Record<string, { options: BrowserContextOptions; run: (v: Visito
     await v.step('swaps in trousers from the picker', async (p) => { await p.getByRole('button', { name: 'Add trousers or a skirt' }).click(); const d = p.getByRole('dialog'); await d.locator('.picks button:not([disabled])').first().click(); await p.waitForFunction(async () => (await (await fetch(`/api/app/tryons/${location.pathname.split('/').pop()}`)).json()).items.length === 2); await dressed(p); });
     await v.step('goes back to the shop', async (p) => { await p.getByRole('button', { name: /Back to Kiosk 66/ }).click(); await p.waitForURL(`${KIOSK}/p/**`); await p.getByText('Welcome back').waitFor(); });
   } },
+  // The phone app shows these same pages. Here its bridge is imitated, with the real rules from apps/mobile.
+  'inside the phone app': { options: PHONE, run: async (v) => {
+    const sent = async (p: Page, button: string) => { await p.getByText(button).click(); const m = await p.waitForFunction(() => (window as unknown as { sent: string[] }).sent.shift(), undefined, { timeout: 15_000 }); const f = fileFrom((await m.jsonValue()) as string); expect(f, 'the app would refuse this file'); return { ...f!, data: Buffer.from(f!.base64, 'base64') }; };
+    await v.step('starts without an account on the start page', async (p) => { await v.ctx.addInitScript(() => Object.assign(window, { sent: [], ReactNativeWebView: { postMessage: (m: string) => (window as unknown as { sent: string[] }).sent.push(m) } })); await p.goto(`${APP}/start`); await p.getByRole('link', { name: 'Explore the demo' }).first().click(); await p.waitForURL('**/demo'); await p.locator('.demo-bodies button').first().click(); await p.waitForURL('**/home'); });
+    await v.step('starts at home the next time', async (p) => { await p.goto(`${APP}/start`); await p.waitForURL('**/home'); });
+    await v.step('hands the avatar and the data export to the share sheet', async (p) => {
+      await p.goto(`${APP}/body`); const glb = await sent(p, 'Download avatar'); expect(glb.name === 'body-id-avatar.glb' && glb.data.subarray(0, 4).toString() === 'glTF', 'this is not a 3D file');
+      await p.goto(`${APP}/settings`); const all = await sent(p, 'Download all my data'); expect(JSON.parse(all.data.toString()).body.measurements, 'the export has no measurements');
+    });
+    await v.step('opens the shop outside and stays usable', async (p) => {
+      await p.goto(`${APP}/discover?store=ret_demo_norrvik`); await p.getByText('Everyday tee').first().click(); await p.waitForURL('**/try/**'); let outside = ''; await p.route(`${NORRVIK}/**`, (r) => { if (r.request().isNavigationRequest()) { outside = r.request().url(); return r.fulfill({ status: 204 }); } return r.continue(); });
+      const b = p.getByRole('button', { name: 'Open at Norrvik' }); await b.click(); await p.waitForTimeout(500); expect(whereTo(outside, APP) === 'browser' && outside.includes('/p/'), `the shop page was not opened: ${outside}`); await p.locator('button:not([disabled])', { hasText: 'Open at Norrvik' }).waitFor({ timeout: 6000 });
+    });
+  } },
+
   'looking around with a demo body': { options: SMALL, run: async (v) => {
     await v.step('borrows a demo body', async (p) => { await p.goto(APP); await p.getByRole('link', { name: 'Explore the demo' }).first().click(); await p.waitForURL('**/demo'); await p.getByRole('button', { name: /Mara/ }).click(); await p.waitForURL('**/home'); await p.getByRole('heading', { name: 'Demo body' }).waitFor(); });
     await v.step('tries on a product from the shop list', async (p) => { await p.goto(`${APP}/discover`); await p.getByPlaceholder('Search by name or colour').fill('jean'); await p.locator('.products button, .products a').first().click(); await p.waitForURL('**/try/**'); await dressed(p); });

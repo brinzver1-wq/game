@@ -54,7 +54,9 @@ export function TryOn({ initial, me: first, owned }: { initial: SessionView; me:
   const wear = async (picks: Item[]) => { await change([main, ...picks]); up(); };
 
   const photo = async () => { setPhotoBusy(true); setPhotoError(null); setPhotoJob(null); up(); try { setPhotoJob(await render(s.id, 'photo', setPhotoJob, new AbortController().signal)); } catch (e) { setPhotoError(messageOf(e)); } finally { setPhotoBusy(false); } };
-  const back = async () => { setLeaving(true); try { const { url } = await api<{ url: string | null }>('POST', `/tryons/${s.id}/return`); if (url) location.assign(url); else setLeaving(false); } catch (e) { setLeaving(false); toast(messageOf(e)); } };
+  const back = async () => { setLeaving(true); try { const { url } = await api<{ url: string | null }>('POST', `/tryons/${s.id}/return`); if (!url) return setLeaving(false); location.assign(url);
+    // The phone app opens the shop outside and stays on this page, and browsers may bring the page back as it was left.
+    setTimeout(() => setLeaving(false), 2500); } catch (e) { setLeaving(false); toast(messageOf(e)); } };
   const own = async () => { try { await api('POST', '/wardrobe', { productId: p.id, colour: main.colour, size: main.size }); setMine([...mine, `${p.id}|${main.colour}`]); toast('Added to your wardrobe', { label: 'Open wardrobe', href: '/wardrobe' }); } catch (e) { toast(messageOf(e)); } };
   const backLabel = s.store ? s.viaShop ? `Back to ${s.store.name}${main.size ? ` with ${main.size}` : ''}` : `Open at ${s.store.name}` : p.url ? 'Open product page' : null, isMine = mine.includes(`${p.id}|${main.colour}`), extras = useMemo(() => s.items.filter((i) => !i.product.wearable), [s.items]);
 

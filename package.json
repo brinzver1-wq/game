@@ -32,9 +32,10 @@
     "typecheck:viewer": "tsc -p packages/viewer/tsconfig.json --noEmit",
     "typecheck:web": "tsc -p apps/web/tsconfig.json --noEmit",
     "typecheck:stores": "tsc -p apps/stores/tsconfig.json --noEmit",
-    "test": "npm run test:engine && npm run test:web",
+    "test": "npm run test:engine && npm run test:web && npm run test:mobile",
     "test:engine": "cd packages/engine && vitest run",
     "test:web": "cd apps/web && vitest run",
+    "test:mobile": "node --test apps/mobile/src/links.test.ts",
     "test:e2e": "node apps/web/e2e/run.ts",
     "shoot": "node apps/stores/tools/shoot.ts"
   }
