@@ -9,6 +9,8 @@ export const SECRET = { norrvik: 'sk_test_norrvik_0000000000000000', kiosk: 'sk_
 type Any = any; // eslint-disable-line -- answers are checked by the tests themselves
 export interface Answer { status: number; body: Any; headers: Headers }
 
+/** Next.js hands our routes a wrapper around each request, which behaves differently in places. Node 24 refuses to copy it, for example. */
+const wrapped = (r: Request): Request => new Proxy(r, { get: (o, key) => { const v = Reflect.get(o, key, o); return typeof v === 'function' ? v.bind(o) : v; } });
 /** A browser: remembers cookies and sends the same headers a real one would. */
 export class Browser {
   readonly cookies = new Map<string, string>();
@@ -16,7 +18,7 @@ export class Browser {
   constructor(origin: string | null = APP) { this.origin = origin; }
   async request(handler: (r: Request) => Promise<Response>, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Answer> {
     const form = body instanceof FormData;
-    const r = await handler(new Request(APP + path, { method, headers: { ...(this.origin && { origin: this.origin }), ...(this.cookies.size && { cookie: [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ') }), ...(body !== undefined && !form && { 'content-type': 'application/json' }), ...headers }, body: body === undefined ? undefined : form ? body : JSON.stringify(body) }));
+    const r = await handler(wrapped(new Request(APP + path, { method, headers: { ...(this.origin && { origin: this.origin }), ...(this.cookies.size && { cookie: [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ') }), ...(body !== undefined && !form && { 'content-type': 'application/json' }), ...headers }, body: body === undefined ? undefined : form ? body : JSON.stringify(body) })));
     for (const c of r.headers.getSetCookie()) { const [pair, ...attrs] = c.split(';'), i = pair.indexOf('='), name = pair.slice(0, i), value = pair.slice(i + 1); if (!value || attrs.some((a) => /max-age=0$/i.test(a.trim()))) this.cookies.delete(name); else this.cookies.set(name, value); }
     const data = new Uint8Array(await r.arrayBuffer()), json = r.headers.get('content-type')?.includes('json'); return { status: r.status, headers: r.headers, body: json ? JSON.parse(new TextDecoder().decode(data)) : data };
   }

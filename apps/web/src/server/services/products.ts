@@ -10,9 +10,10 @@ import type { ProductRow } from '../engine.ts';
 import { env } from '../env.ts';
 import { ApiError, notFound } from '../http.ts';
 
-const isLocal = (u: URL) => ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname) || /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(u.hostname);
-/** Web addresses only. Plain http is accepted for local development and nothing else. */
-export const webUrl = z.string().max(2000).refine((v) => { try { const u = new URL(v); return !u.username && !u.password && (u.protocol === 'https:' || (u.protocol === 'http:' && isLocal(u) && !env.production)); } catch { return false; } }, 'must be a full https:// address');
+/** Someone's own computer: a shop developer tries the button there. In development also the network at home, for a phone. */
+const isLocal = (u: URL) => ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname) || (!env.production && /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(u.hostname));
+/** Web addresses only. Plain http is accepted for local addresses and nothing else. */
+export const webUrl = z.string().max(2000).refine((v) => { try { const u = new URL(v); return !u.username && !u.password && (u.protocol === 'https:' || (u.protocol === 'http:' && isLocal(u))); } catch { return false; } }, 'must be a full https:// address');
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'must look like #1a2b3c').transform((v) => v.toLowerCase());
 
 /** Plausible flat measurements in cm. Outside these, the number is almost certainly a typo or in the wrong unit. */
@@ -110,6 +111,8 @@ const visibleTo = (userId: string): SQL => or(and(isNull(t.product.ownerId), eq(
 export const openShop = (userId: string, shopId: typeof t.product.retailerId | typeof t.retailer.id): SQL =>
   // Plain names on purpose: inside relational queries Drizzle would point its column objects at the outer table.
   sql`${shopId} in (select r.id from retailer r where r.listed union select c.retailer_id from connected_store c where c.user_id = ${userId} union select m.retailer_id from retailer_member m where m.user_id = ${userId})`;
+/** Whether someone without an account would find anything to try on. */
+export const hasOpenProducts = async (): Promise<boolean> => (await (await db()).select({ id: t.product.id }).from(t.product).innerJoin(t.retailer, eq(t.product.retailerId, t.retailer.id)).where(and(eq(t.retailer.listed, true), eq(t.product.active, true))).limit(1)).length > 0;
 const withRetailer = { retailer: { columns: { id: true, name: true, slug: true, demo: true, accent: true } } } as const;
 
 export async function productsFor(userId: string, ids: string[]): Promise<Map<string, Joined>> {

@@ -130,6 +130,8 @@ BODY ID then estimates the cut and says so.
 - Buttons that are added to the page later are found automatically.
 - From your own code: `BodyID.open({ productId: 'shirt-104', colour: 'Navy', size: 'M' })`.
 - If something fails, the button shows a short message and the page receives a `bodyid:error` event with a code.
+- To try the button on your own computer, add an address like `http://localhost:3000` under **Set up**. Product pictures
+  still have to be reachable over https.
 - With a content security policy, allow the BODY ID address in `script-src` and `connect-src`, and give the script tag
   your `nonce`.
 

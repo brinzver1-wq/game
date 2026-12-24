@@ -15,6 +15,6 @@ export async function sendCatalogue(o: { app: string; secret: string; brand: str
       if (r.ok) return `${o.brand}: ${j.created} new and ${j.updated} updated products in BODY ID`;
       if (r.status < 500 && r.status !== 401) throw Object.assign(new Error(`BODY ID refused the ${o.brand} catalogue: ${j.error?.message}`), { final: true });
       throw new Error(`${r.status}`);
-    } catch (e) { if ((e as { final?: boolean }).final || n >= (o.tries ?? 60)) throw e; await new Promise((res) => setTimeout(res, 2000)); }
+    } catch (e) { if ((e as { final?: boolean }).final || n >= (o.tries ?? 60)) throw e; await new Promise((res) => setTimeout(res, Math.min(60_000, 2000 * 1.2 ** n))); }
   }
 }

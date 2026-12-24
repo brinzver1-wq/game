@@ -1,6 +1,7 @@
 /** Adapters for outside services, tested against stand-in servers. The live services were not called. */
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import path from 'node:path';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -68,6 +69,14 @@ describe('object storage', () => {
     expect(h.authorization).toBe('AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41');
   });
 });
+describe('the demo photo mode', () => {
+  it('says inside the picture that no AI was used, also on a server without fonts', async () => {
+    const { mockPhotoProvider: demo } = await import('../src/server/providers/mock-photo.ts'), { jobId } = await demo.generateTryOn({ photo: { data: await jpeg(), mime: 'image/jpeg' } } as never);
+    const s = await vi.waitFor(async () => { const r = await demo.getJobStatus(jobId); if (r.status !== 'completed') throw new Error(r.status); return r; }, { timeout: 5000, interval: 200 });
+    const banner = (input: Parameters<typeof sharp>[0]) => sharp(input).extract({ left: 0, top: 1104, width: 900, height: 96 }).removeAlpha().greyscale().raw().toBuffer(), [made, label] = await Promise.all([banner(Buffer.from(s.result!.data)), banner(path.join(import.meta.dirname, '../assets/demo-label.png'))]);
+    expect(made.length).toBe(label.length); expect(made.reduce((n, v, i) => n + Math.abs(v - label[i]), 0) / made.length).toBeLessThan(4); expect(label.some((v) => v < 60)).toBe(true);
+  });
+});
 describe('product pictures', () => {
   it('are never fetched from internal addresses', async () => {
     const { fetchImage, isPrivateAddress } = await import('../src/server/images.ts');
@@ -82,6 +91,8 @@ describe('product pictures', () => {
     const png = await jpeg(), shop = createServer((q, r) => { if (q.url === '/ok.jpg') { r.writeHead(200, { 'content-type': 'image/jpeg' }); r.end(png); } else if (q.url === '/moved.jpg') { r.writeHead(302, { location: '/ok.jpg' }); r.end(); } else if (q.url === '/huge.jpg') { r.writeHead(200, { 'content-type': 'image/jpeg' }); const more = () => { while (!r.destroyed && r.write(Buffer.alloc(1 << 20))); }; r.on('drain', more); more(); } else { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<p>'); } });
     await new Promise<void>((r) => shop.listen(0, '127.0.0.1', r)); const base = `http://127.0.0.1:${(shop.address() as AddressInfo).port}`, old = process.env.DEMO_NORRVIK_URL; process.env.DEMO_NORRVIK_URL = base; vi.resetModules();
     const { fetchImage } = await import('../src/server/images.ts'); expect(await fetchImage(`${base}/ok.jpg`)).toMatchObject({ mime: 'image/jpeg' }); for (const f of ['moved.jpg', 'huge.jpg', 'page.html']) expect(await fetchImage(`${base}/${f}`), f).toBeNull();
+    // Without the demo shops there is no exception for their addresses.
+    process.env.BODYID_DEMO = '0'; vi.resetModules(); expect(await (await import('../src/server/images.ts')).fetchImage(`${base}/ok.jpg`)).toBeNull(); delete process.env.BODYID_DEMO;
     if (old === undefined) delete process.env.DEMO_NORRVIK_URL; else process.env.DEMO_NORRVIK_URL = old; vi.resetModules(); shop.closeAllConnections(); await new Promise((r) => shop.close(r));
   });
   it('give the fabric colour, not the background', async () => { const { mainColour } = await import('../src/server/images.ts'), svg = '<svg width="400" height="500" xmlns="http://www.w3.org/2000/svg"><rect width="400" height="500" fill="#f4f4f4"/><rect x="100" y="90" width="200" height="320" rx="20" fill="#7a2230"/><rect x="180" y="150" width="40" height="30" fill="#ffffff"/></svg>'; const c = await mainColour(await sharp(Buffer.from(svg)).png().toBuffer()); const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)); expect(Math.hypot(r - 0x7a, g - 0x22, b - 0x30)).toBeLessThan(14); });

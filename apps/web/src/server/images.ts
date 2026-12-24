@@ -21,10 +21,11 @@ const publicOnly: LookupFunction = (host, options, done) => lookup(host, { ...op
   else if (options.all) done(null, found); else done(null, found[0].address, found[0].family);
 });
 const MAX = 12 * 1024 * 1024;
-/** Fetches a public image. Refuses internal addresses and does not follow redirects, so a product feed cannot be used to reach our own network. */
+/** Fetches a public image. Refuses internal addresses and does not follow redirects, so a product feed cannot be used to reach our own network.
+ *  Only the demo shops may be internal, because they run next to the app. Their addresses come from the server settings, never from a feed. */
 export function fetchImage(url: string): Promise<{ data: Uint8Array; mime: string } | null> {
   return new Promise((done) => {
-    const u = URL.parse(url), local = !!u && !env.production && Object.values(env.demoStores).some((s) => new URL(s).origin === u.origin), host = u?.hostname.replace(/^\[|\]$/g, '') ?? '';
+    const u = URL.parse(url), local = !!u && env.demo && Object.values(env.demoStores).some((s) => new URL(s).origin === u.origin), host = u?.hostname.replace(/^\[|\]$/g, '') ?? '';
     if (!u || (!local && (u.protocol !== 'https:' || (isIP(host) && isPrivateAddress(host))))) return done(null);
     const q = (u.protocol === 'https:' ? https : http)(u, { signal: AbortSignal.timeout(12_000), headers: { accept: 'image/*', 'user-agent': 'product-image-loader/1.0' }, ...(!local && { lookup: publicOnly }) }, (r) => {
       const mime = r.headers['content-type']?.split(';')[0] ?? '', parts: Uint8Array[] = [], stop = () => { r.destroy(); done(null); }; let n = 0;

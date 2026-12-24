@@ -1,0 +1,17 @@
+.git
+.data
+backup
+.env
+.env.*
+!.env.example
+**/node_modules
+**/.next
+**/*.tsbuildinfo
+**/*.log
+**/test
+apps/web/e2e
+apps/mobile
+docs
+compose.yaml
+deploy
+Dockerfile

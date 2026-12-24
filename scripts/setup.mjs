@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const file = path.join(root, '.env');
-const RANDOM = { BETTER_AUTH_SECRET: '', BODYID_ENCRYPTION_KEY: '', DEMO_NORRVIK_SECRET: 'sk_demo_', DEMO_KIOSK_SECRET: 'sk_demo_' };
+const RANDOM = { BETTER_AUTH_SECRET: '', BODYID_ENCRYPTION_KEY: '', DB_PASSWORD: '', DEMO_NORRVIK_SECRET: 'sk_demo_', DEMO_KIOSK_SECRET: 'sk_demo_' };
 
 export function setup() {
   const fresh = !existsSync(file), before = readFileSync(fresh ? path.join(root, '.env.example') : file, 'utf8'); let text = before;

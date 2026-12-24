@@ -7,9 +7,9 @@ on a product page and sees that product on their own body, in the right size, wi
 
 ![A jacket from a demo shop on the avatar, with size advice](docs/img/try-on.webp)
 
-| Where it is tight or loose | Two independent demo shops |
-|---|---|
-| ![Fit map](docs/img/fit-map.webp) | ![Demo shops](docs/img/shops.webp) |
+| Two shops, one body | Where it is tight or loose | Two independent demo shops |
+|---|---|---|
+| ![Jackets from two shops next to each other](docs/img/compare.webp) | ![Fit map](docs/img/fit-map.webp) | ![Demo shops](docs/img/shops.webp) |
 
 ## Start it
 
@@ -30,7 +30,7 @@ npm run dev
 
 **Try the main journey:** open Norrvik, pick a product, press **Try it on with BODY ID**, create an account and a body.
 Your product is waiting. Change the size, take an outfit idea, save the look, go back to the shop. Then do the same at
-Kiosk 66: your body is already there.
+Kiosk 66: your body is already there, and **Compare** puts both pieces next to each other.
 
 On your phone: `npm run dev:phone` prints an address for the same Wi-Fi. For the phone app, see
 [docs/04](docs/04-mobile-app.md).
@@ -41,6 +41,7 @@ On your phone: `npm run dev:phone` prints an address for the same Wi-Fi. For the
 |---|---|
 | Avatar from height, weight and tape measurements | Real |
 | 3D try-on from the shop's size chart, size advice, fit map | Real calculation, always shown as an estimate. **Not yet checked with real people** |
+| Two pieces, shops or sizes side by side on the same body | Real |
 | Outfit ideas | Real products from connected shops, chosen by rules |
 | Shop integration, console, one-time links | Real. The two shops are fictional |
 | Photo try-on | **Demo** with a watermark, until you connect FASHN |
@@ -68,13 +69,14 @@ Put the keys into `.env` on the server and restart. Nothing else changes.
 
 ## Put it online
 
-1. Get a server that runs Node, a Postgres database and an S3-compatible storage.
-2. Set `APP_URL` to your https address, new values for `BETTER_AUTH_SECRET` and `BODYID_ENCRYPTION_KEY`, and the services
-   above. Set `BODYID_DEMO=0` to remove the demo shops.
-3. Run `npm ci && npm run build && npm start` behind a proxy that handles https.
-4. Work through the open points in [privacy and security](docs/05-privacy-security.md) **before** real customers use it.
+One small EU server with Docker is enough: app, database, https and backups for about €6 to €10 a month. The
+[hosting guide](docs/07-hosting.md) has every step. In short: point a domain to the server, create `.env`, and run
 
-Keep `BODYID_ENCRYPTION_KEY` safe. Without it, stored photos and results cannot be read.
+```bash
+docker compose up -d --build
+```
+
+Work through the open points in [privacy and security](docs/05-privacy-security.md) **before** real customers use it.
 
 ## Tests
 
@@ -85,7 +87,7 @@ npx playwright install chromium   # once
 npm run test:e2e                  # five journeys in a real browser, starts the app if it is not running
 ```
 
-To run the backend tests on a real Postgres server, set `TEST_DATABASE_URL`.
+To run the backend tests on a real Postgres server, set `TEST_DATABASE_URL`. Tested with Node 22 and 24.
 
 ## Where things are
 
@@ -95,6 +97,7 @@ packages/viewer    3D stage
 apps/web           shopper app, shop console, APIs, widget.js
 apps/stores        two demo shops that only use the public integration
 apps/mobile        phone app (Expo), installed separately
+deploy             https settings and backup script for your server
 docs               see below
 ```
 
@@ -104,6 +107,7 @@ docs               see below
 4. [Phone app](docs/04-mobile-app.md)
 5. [Privacy and security](docs/05-privacy-security.md)
 6. [Honest business validation](docs/06-business-validation.md): read this one before you invest more time
+7. [Hosting](docs/07-hosting.md)
 
 ## Licences
 

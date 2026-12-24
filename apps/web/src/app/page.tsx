@@ -3,14 +3,15 @@ import { Wordmark } from '@/components/icons';
 import { Hero, SizeProof } from '@/components/welcome/hero';
 import { env } from '@/server/env';
 import { currentUser } from '@/server/page';
+import { hasOpenProducts } from '@/server/services/products';
 
 export default async function Welcome() {
-  const user = await currentUser(), shops = env.demo ? [{ name: 'Norrvik', url: env.demoStores.norrvik }, { name: 'Kiosk 66', url: env.demoStores.kiosk }] : [];
+  const user = await currentUser(), demo = !user && (env.demo || (await hasOpenProducts())), shops = env.demo ? [{ name: 'Norrvik', url: env.demoStores.norrvik }, { name: 'Kiosk 66', url: env.demoStores.kiosk }] : [];
   return <div className="welcome">
     <header className="welcome-top"><Wordmark /><nav aria-label="Main"><Link href="/business">For shops</Link>{user ? <Link className="btn solid sm" href="/home">Open BODY ID</Link> : <Link href="/login">Log in</Link>}</nav></header>
     <main id="main">
       <section className="hero"><div className="hero-text"><h1><span>Your body. </span><span>Your wardrobe. </span><span>Every store.</span></h1><p>Build one digital body from your own measurements. Then press one button in a connected shop and see that product on you, in the size you choose.</p>
-        <div className="hero-cta">{user ? <Link className="btn solid" href="/home">Open BODY ID</Link> : <><Link className="btn solid" href="/signup">Create your BODY ID</Link><Link className="btn line" href="/demo">Explore the demo</Link></>}</div></div><Hero /></section>
+        <div className="hero-cta">{user ? <Link className="btn solid" href="/home">Open BODY ID</Link> : <><Link className="btn solid" href="/signup">Create your BODY ID</Link>{demo && <Link className="btn line" href="/demo">Explore the demo</Link>}</>}</div></div><Hero named={shops.length > 0} /></section>
 
       <section className="page"><div className="split"><div className="stack"><h2 className="big">The size you pick changes what you see</h2><p className="muted">Clothes are cut from the shop’s own size chart and draped on your measurements. This is one T-shirt on one body, in four sizes.</p></div><SizeProof /></div></section>
 

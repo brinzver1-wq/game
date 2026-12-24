@@ -2,6 +2,7 @@
 *.tsbuildinfo
 .DS_Store
 .data/
+backup/
 .env
 .env.*
 .env.local

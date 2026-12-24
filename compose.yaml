@@ -1,0 +1,33 @@
+# BODY ID on one server: app, database and https. Step by step: docs/07-hosting.md
+name: bodyid
+x-common: &common
+  restart: unless-stopped
+  logging: { options: { max-size: 10m, max-file: "3" } } # keeps the disk from filling up
+services:
+  app:
+    build: .
+    <<: *common
+    env_file: .env
+    environment:
+      APP_URL: https://${DOMAIN:?Set DOMAIN in .env}
+      DEMO_NORRVIK_URL: https://norrvik.${DOMAIN}
+      DEMO_KIOSK_URL: https://kiosk.${DOMAIN}
+      DATABASE_URL: postgres://bodyid:${DB_PASSWORD:?Set DB_PASSWORD in .env}@db:5432/bodyid
+    volumes: [files:/data]
+    depends_on:
+      db: { condition: service_healthy }
+  db:
+    image: postgres:17-alpine
+    <<: *common
+    environment: { POSTGRES_USER: bodyid, POSTGRES_PASSWORD: "${DB_PASSWORD}", POSTGRES_DB: bodyid }
+    volumes: [database:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "bodyid"], interval: 5s, retries: 20 }
+  https:
+    image: caddy:2-alpine
+    <<: *common
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment: { DOMAIN: "${DOMAIN}" }
+    volumes: [./deploy/Caddyfile:/etc/caddy/Caddyfile:ro, certificates:/data]
+    # Inside the server the public names lead here too, so the demo shops reach the app the way real shops do.
+    networks: { default: { aliases: ["${DOMAIN}", "norrvik.${DOMAIN}", "kiosk.${DOMAIN}"] } }
+volumes: { files: {}, database: {}, certificates: {} }

@@ -8,8 +8,9 @@ const LOOKS = [
 /** All pictures share one scale: 194 cm from top to bottom, with the floor 7 cm above the lower edge. */
 const TOP = 187, SPAN = 194, HEAD = 169, OVER = 178;
 
-/** The same body, four outfits, two shops. A tape line travels up the body and changes the clothes on its way. */
-export function Hero() {
+/** The same body, four outfits. A tape line travels up the body and changes the clothes on its way. The clothes come from the
+ *  two invented shops, which are only named where they can be visited. */
+export function Hero({ named }: { named: boolean }) {
   const [on, setOn] = useState(0), [old, setOld] = useState(0), [auto, setAuto] = useState(true), box = useRef<HTMLDivElement>(null), flag = useRef<HTMLSpanElement>(null), raf = useRef(0);
   const go = (n: number) => { setOld(on); setOn(n); };
   useEffect(() => {
@@ -20,9 +21,9 @@ export function Hero() {
   useEffect(() => { if (!auto || matchMedia('(prefers-reduced-motion: reduce)').matches) return; const t = setTimeout(() => { if (!document.hidden) go((on + 1) % LOOKS.length); }, 4200); return () => clearTimeout(t); }, [on, auto]);
   return <div className="hero-body">
     <div className="hero-stage" ref={box} data-moving="false"><div className="hero-ruler" aria-hidden="true">{[150, 100, 50].map((h) => <span key={h} style={{ top: `${((TOP - h) / SPAN) * 100}%` }}>{h}</span>)}</div>
-      {LOOKS.map((l, i) => <img key={l.id} src={`/img/${l.id}.webp`} width="940" height="1240" alt={i === on ? `Avatar wearing ${l.text} from ${l.store}` : ''} className={i === on ? 'now' : i === old ? 'was' : ''} fetchPriority={i ? 'low' : 'high'} />)}
+      {LOOKS.map((l, i) => <img key={l.id} src={`/img/${l.id}.webp`} width="940" height="1240" alt={i === on ? `Avatar wearing ${l.text}${named ? ` from ${l.store}` : ''}` : ''} className={i === on ? 'now' : i === old ? 'was' : ''} fetchPriority={i ? 'low' : 'high'} />)}
       <div className="hero-line" aria-hidden="true"><span ref={flag}>{HEAD} cm</span></div></div>
-    <div className="hero-looks" role="group" aria-label="Outfits on the same body">{LOOKS.map((l, i) => <button key={l.id} type="button" aria-pressed={i === on} onClick={() => { setAuto(false); if (i !== on) go(i); }}><b>{l.store}</b><span>{l.text}</span></button>)}</div>
+    <div className="hero-looks" role="group" aria-label="Outfits on the same body">{LOOKS.map((l, i) => <button key={l.id} type="button" aria-pressed={i === on} onClick={() => { setAuto(false); if (i !== on) go(i); }}><b>{named ? l.store : `Example ${i + 1}`}</b><span>{l.text}</span></button>)}</div>
   </div>;
 }
 const SIZES = [['S', 'Pulls at chest and shoulders'], ['M', 'Close'], ['L', 'As designed'], ['XL', 'Wide']] as const;

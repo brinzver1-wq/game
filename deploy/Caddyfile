@@ -1,0 +1,10 @@
+# Fetches and renews the https certificates by itself.
+{$DOMAIN} {
+	reverse_proxy app:3000
+}
+norrvik.{$DOMAIN} {
+	reverse_proxy app:4001
+}
+kiosk.{$DOMAIN} {
+	reverse_proxy app:4002
+}

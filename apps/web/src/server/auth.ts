@@ -72,5 +72,6 @@ export const auth = (): Promise<Auth> => (store.__bodyidAuth ??= create());
 export async function authHandler(req: Request): Promise<Response> {
   const a = await auth();
   if (!/\/sign-(in|up)\//.test(new URL(req.url).pathname) || !req.headers.has('cookie') || (await a.api.getSession({ headers: req.headers }))) return a.handler(req);
-  const headers = new Headers(req.headers); headers.delete('cookie'); return a.handler(new Request(req, { headers }));
+  // Built from its parts: the framework passes a wrapper around the request, and newer Node versions refuse to copy that.
+  const headers = new Headers(req.headers); headers.delete('cookie'); return a.handler(new Request(req.url, { method: req.method, headers, body: req.method === 'POST' ? await req.arrayBuffer() : undefined }));
 }
