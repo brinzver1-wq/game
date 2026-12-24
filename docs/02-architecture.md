@@ -31,6 +31,49 @@ flowchart LR
 | `apps/stores` | Two fictional shops. They only use the public integration, like any outside shop would |
 | `apps/mobile` | Phone app: opens links from shops and shows the shopper app |
 
+## Inside the web app
+
+**Three APIs**, each with its own kind of access. They only check the input and call the services below.
+
+| API | For | Access |
+|---|---|---|
+| `/api/app` | Shopper app | Login cookie. Only a person's own data |
+| `/api/v1` | Shops, see [the integration guide](03-retailer-integration.md) | Secret key from the shop's server. Public key for the button, only on registered websites |
+| `/api/console` | Shop console | Login cookie, and being a member of that shop |
+
+**Services**, in `apps/web/src/server`:
+
+| Area | Files |
+|---|---|
+| Accounts and login | `auth.ts`, `services/confirm.ts`, `services/privacy.ts` (export, deletion, expiry) |
+| Body profile | `services/profile.ts`, `providers/body/` |
+| Shops, keys and statistics | `services/retailers.ts` |
+| Product catalogue | `services/products.ts` |
+| Handoff between shop and app | `services/handoff.ts` |
+| Try-ons | `services/tryon.ts` |
+| Try-on services | `providers/` |
+| Outfit ideas | `services/styling.ts`, rules in `packages/engine/src/style` |
+| Saved looks and wardrobe | `services/library.ts` |
+
+**Login** uses [Better Auth](https://better-auth.com) with email and password. The session is stored in the database for 30 days. The
+browser holds a cookie that page scripts cannot read. Someone who only looks around gets a guest account without personal
+data; signing up turns it into a real one and keeps the looks. The phone app shows the web app and uses the same cookie.
+
+**Screens** are in `apps/web/src/app`, the parts they are made of in `apps/web/src/components`:
+
+| Screen | Address | Components |
+|---|---|---|
+| Start page | `/` | `welcome/` |
+| Sign up, log in, new password, arriving from a shop | `/signup`, `/login`, `/forgot`, `/start`, `/t/…` | `entry/` |
+| Creating a body | `/body/new` | `body/builder`, `body/capture` |
+| Home, shops, looks, wardrobe, settings | `/home`, `/discover`, `/looks`, `/wardrobe`, `/settings` | `app/` |
+| Your body | `/body` | `body/body-page` |
+| Try-on with outfit builder | `/try/…` | `tryon/try-on`, `tryon/outfit`, `tryon/styling`, `tryon/photo` |
+| Compare | `/compare` | `tryon/compare` |
+| Shop console and guide | `/business` | `business/` |
+
+`stage.tsx` holds the 3D view, `fit.tsx` the size advice and `ui.tsx` buttons, fields and dialogs. All screens share them.
+
 ## From the shop to the try-on and back
 
 ```mermaid
