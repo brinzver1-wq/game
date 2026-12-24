@@ -26,6 +26,9 @@ export interface AttachOptions {
   insets?: Partial<Insets>;
 }
 const FOV = 22;
+/** Without a usable graphics card the browser draws the 3D view on the processor. Its antialiasing leaves pinholes between
+ *  triangles through which the layer below shines, so there we smooth edges by drawing more pixels instead. It is faster, too. */
+const drawnBySoftware = (gl: WebGL2RenderingContext) => { const i = gl.getExtension('WEBGL_debug_renderer_info'); return /swiftshader|llvmpipe|softpipe|basic render/i.test(String(gl.getParameter(i ? i.UNMASKED_RENDERER_WEBGL : gl.RENDERER))); };
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
 export class Studio {
@@ -38,6 +41,7 @@ export class Studio {
   private readonly scene = new THREE.Scene();
   private readonly cam = new THREE.PerspectiveCamera(FOV, 1, 20, 4000);
   private readonly tex: AvatarTextures;
+  private readonly soft: boolean;
   /** The body on the stage, and a second one as soon as looks were compared. */
   private readonly figures: Figure[];
   private avatar: AvatarLook = DEFAULT_LOOK;
@@ -64,9 +68,9 @@ export class Studio {
   private level = 0;
   private usual = 0;
 
-  private constructor(asset: BodyAsset, tex: AvatarTextures) {
-    this.asset = asset; this.tex = tex; this.solver = new BodySolver(asset);
-    this.r = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+  private constructor(asset: BodyAsset, tex: AvatarTextures, soft: boolean) {
+    this.asset = asset; this.tex = tex; this.soft = soft; this.solver = new BodySolver(asset);
+    this.r = new THREE.WebGLRenderer({ antialias: !soft, alpha: true, powerPreference: 'high-performance' });
     configureRenderer(this.r); this.r.localClippingEnabled = true; this.r.shadowMap.autoUpdate = false; this.r.setClearColor(0, 0);
     this.canvas = this.r.domElement; Object.assign(this.canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', display: 'block', outline: 'none', cursor: 'grab' });
     addStudio(this.scene, studioEnvironment(this.r), 1024);
@@ -76,11 +80,12 @@ export class Studio {
     new ResizeObserver(() => this.resize()).observe(this.canvas);
   }
   static async create(base: string): Promise<Studio> {
-    const probe = document.createElement('canvas'); if (!probe.getContext('webgl2')) throw new Error('webgl-unavailable');
+    const gl = document.createElement('canvas').getContext('webgl2'); if (!gl) throw new Error('webgl-unavailable');
+    const soft = drawnBySoftware(gl); gl.getExtension('WEBGL_lose_context')?.loseContext();
     const L = new THREE.TextureLoader(), get = async (f: string) => { const r = await fetch(`${base}/${f}`); if (!r.ok) throw new Error(`Could not load ${f}`); return r.arrayBuffer(); };
     const [body, skinMasks, layerMask] = await Promise.all([get('body.gz').then(readTransport), L.loadAsync(`${base}/skin-masks.webp`), L.loadAsync(`${base}/layer-mask.webp`)]);
     for (const t of [skinMasks, layerMask]) t.anisotropy = 8;
-    return new Studio(parseBodyAsset(body), { skinMasks, layerMask });
+    return new Studio(parseBodyAsset(body), { skinMasks, layerMask }, soft);
   }
 
   // ---------------------------------------------------------------- mounting
@@ -105,7 +110,7 @@ export class Studio {
     this.stale = true; this.frame(performance.now(), 0);
   }
   /** Slow devices move at a lower resolution and get the sharp picture back as soon as everything stands still. */
-  private ratio() { const full = Math.min(devicePixelRatio || 1, 2); return this.level === 2 ? 0.55 : this.level === 1 ? Math.min(full, 1) : full; }
+  private ratio() { const full = Math.min(Math.max(devicePixelRatio || 1, this.soft ? 1.5 : 1), 2); return this.level === 2 ? 0.55 : this.level === 1 ? Math.min(full, 1) : full; }
 
   // ---------------------------------------------------------------- content
   /** Shows a body. `hair: false` while a slider moves; call once more without it when the slider rests. */
@@ -214,8 +219,8 @@ export class Studio {
   snapshot(width = 480, height = 720): string {
     const f = this.figures[0], keep = { size: { ...this.size }, insets: this.insets, view: { ...this.view }, goal: { ...this.goal } }, bg = this.scene.background;
     f.settle(); this.size = { w: width, h: height }; this.insets = { top: 12, right: 0, bottom: 18, left: 0 }; Object.assign(this.view, { yaw: -0.28, zoom: 1, cy: 0, fit: 0, lift: this.goal.lift }); this.goal = { ...this.goal, zoom: 1, cy: 0 };
-    f.fit(0); this.scene.background = new THREE.Color('#e4e4e0'); this.r.setPixelRatio(1); this.r.setSize(width, height, false); f.group.rotation.y = this.view.yaw; f.group.position.y = f.lift = f.sole; this.place(); this.r.shadowMap.needsUpdate = true; this.r.render(this.scene, this.cam);
-    const url = this.canvas.toDataURL('image/webp', 0.86);
+    f.fit(0); this.scene.background = new THREE.Color('#e4e4e0'); this.r.setPixelRatio(2); this.r.setSize(width, height, false); f.group.rotation.y = this.view.yaw; f.group.position.y = f.lift = f.sole; this.place(); this.r.shadowMap.needsUpdate = true; this.r.render(this.scene, this.cam);
+    const small = Object.assign(document.createElement('canvas'), { width, height }), g = small.getContext('2d')!; g.imageSmoothingQuality = 'high'; g.drawImage(this.canvas, 0, 0, width, height); const url = small.toDataURL('image/webp', 0.86);
     Object.assign(this, { size: keep.size, insets: keep.insets, view: keep.view, goal: keep.goal }); this.stale = true; this.scene.background = bg; this.r.setPixelRatio(this.ratio()); this.r.setSize(this.size.w, this.size.h, false); this.shadowDirty = true; this.frame(performance.now(), 0); return url;
   }
 

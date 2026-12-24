@@ -4,13 +4,14 @@ import { BodySolver, parseBodyAsset, type BodyShape } from '@bodyid/engine';
 import { addStudio, AvatarView, configureRenderer, LookView, studioEnvironment, type AvatarLook, type WornItem } from '@bodyid/viewer';
 
 type Shot = { name: string; shape: BodyShape; avatar: AvatarLook; dressed: boolean; worn: WornItem[]; w: number; h: number; yaw?: number; range?: [number, number]; fit?: boolean; outline?: boolean };
-const SS = 2, r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); r.setPixelRatio(1); configureRenderer(r); r.setClearColor(0, 0);
+// Drawn on the processor, where antialiasing leaves pinholes, so more pixels do its work.
+const SS = 3, r = new THREE.WebGLRenderer({ antialias: false, alpha: true, preserveDrawingBuffer: true }); r.setPixelRatio(1); configureRenderer(r); r.setClearColor(0, 0);
 const scene = new THREE.Scene(), studio = addStudio(scene, studioEnvironment(r), 2048), cam = new THREE.PerspectiveCamera(14, 1, 10, 4000), L = new THREE.TextureLoader();
 const asset = parseBodyAsset(await (await fetch('/body.bin')).arrayBuffer()), solver = new BodySolver(asset), tex = { skinMasks: await L.loadAsync('/skin-masks.webp'), layerMask: await L.loadAsync('/layer-mask.webp') };
 
 async function shoot(s: Shot): Promise<string> {
   const mesh = solver.mesh(s.shape), look = s.dressed ? await LookView.load(await (await fetch(`/${s.name}`)).arrayBuffer(), s.worn, asset.verts, { resolution: 2048, anisotropy: 16 }) : null, avatar = new AvatarView(asset, tex, s.avatar), turn = new THREE.Group();
-  avatar.setBody(mesh, look?.hidden); turn.add(avatar.group); if (look) { turn.add(look.group); turn.position.y = look.sole; look.setFit(s.fit ? 1 : 0); } turn.rotation.y = s.yaw ?? 0; scene.add(turn); studio.floor.visible = !s.outline && !s.range;
+  avatar.setBody(mesh, look?.hidden); avatar.longLayer(!!look && !look.legs); avatar.neckline(look?.neckline ?? null); turn.add(avatar.group); if (look) { turn.add(look.group); turn.position.y = look.sole; look.setFit(s.fit ? 1 : 0); } turn.rotation.y = s.yaw ?? 0; scene.add(turn); studio.floor.visible = !s.outline && !s.range;
   // The same distance and scale for everyone, so bodies and sizes can be compared.
   const [lo, hi] = s.range ?? [-7, 187], half = (hi - lo) / 2, d = half / Math.tan((cam.fov * Math.PI) / 360); cam.aspect = s.w / s.h; cam.position.set(0, lo + half + d * 0.035, d); cam.lookAt(0, lo + half, 0); cam.updateProjectionMatrix();
   r.setSize(s.w * SS, s.h * SS, false); r.render(scene, cam); r.render(scene, cam);
