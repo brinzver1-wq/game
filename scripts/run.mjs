@@ -10,17 +10,23 @@ const mode = process.argv[2] ?? 'dev', flags = process.argv.slice(3);
 setup(); process.loadEnvFile(path.join(root, '.env'));
 const env = { ...process.env, BODYID_ROOT: root, NEXT_TELEMETRY_DISABLED: '1' };
 for (const k of Object.keys(env)) if (env[k] === '') delete env[k];
-if (flags.includes('--phone')) {
+const phone = flags.includes('--phone');
+if (phone) {
   // Use the address of this computer in the local network, so a phone on the same Wi-Fi can open the app and the shops.
   const ip = Object.values(networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal)?.address;
   if (!ip) { console.error('No local network address found.'); process.exit(1); }
   Object.assign(env, { APP_URL: `http://${ip}:3000`, DEMO_NORRVIK_URL: `http://${ip}:4001`, DEMO_KIOSK_URL: `http://${ip}:4002` });
 }
+const online = (env.APP_URL ?? '').startsWith('https://'), shops = mode !== 'build' && env.BODYID_DEMO !== '0' && !flags.includes('--no-shops');
 const port = new URL(env.APP_URL ?? 'http://localhost:3000').port || '3000', next = path.join(root, 'node_modules', 'next', 'dist', 'bin', 'next'), children = [];
+const weak = ['BETTER_AUTH_SECRET', 'BODYID_ENCRYPTION_KEY'].filter((k) => (env[k] ?? '').length < 32);
+if (mode === 'start' && online && weak.length) { console.error(`Set ${weak.join(' and ')} to at least 32 random characters before going online.`); process.exit(1); }
 // Trying a production build on your own computer keeps using http and the local database.
-if (mode === 'start' && !(env.APP_URL ?? '').startsWith('https://')) env.BODYID_ALLOW_DEV_SECRETS = '1';
+if (mode === 'start' && !online) env.BODYID_ALLOW_DEV_SECRETS = '1';
+// Without https only this computer can connect: test emails with password links can be read here. `--phone` opens it to your Wi-Fi.
+if (!online) env.BODYID_HOST = phone ? '0.0.0.0' : 'localhost';
 const run = (args, cwd) => { const c = spawn(process.execPath, args, { cwd, env, stdio: 'inherit' }); children.push(c); c.on('exit', (code) => { for (const o of children) if (o !== c) o.kill(); process.exitCode = code ?? 0; }); };
-run([next, mode, ...(mode === 'build' ? [] : ['-p', port, ...(flags.includes('--phone') ? ['-H', '0.0.0.0'] : [])])], path.join(root, 'apps', 'web'));
-if (mode !== 'build' && env.BODYID_DEMO !== '0' && !flags.includes('--no-shops')) run([path.join(root, 'apps', 'stores', 'src', 'server.ts')], root);
-if (mode !== 'build') console.log(`\n  BODY ID   ${env.APP_URL ?? 'http://localhost:3000'}\n  Norrvik   ${env.DEMO_NORRVIK_URL ?? 'http://localhost:4001'}\n  Kiosk 66  ${env.DEMO_KIOSK_URL ?? 'http://localhost:4002'}\n`);
+run([next, mode, ...(mode === 'build' ? [] : ['-p', port, ...(env.BODYID_HOST ? ['-H', env.BODYID_HOST] : [])])], path.join(root, 'apps', 'web'));
+if (shops) run([path.join(root, 'apps', 'stores', 'src', 'server.ts')], root);
+if (mode !== 'build') console.log(`\n  BODY ID   ${env.APP_URL ?? 'http://localhost:3000'}\n${shops ? `  Norrvik   ${env.DEMO_NORRVIK_URL ?? 'http://localhost:4001'}\n  Kiosk 66  ${env.DEMO_KIOSK_URL ?? 'http://localhost:4002'}\n` : ''}`);
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { for (const c of children) c.kill(s); });

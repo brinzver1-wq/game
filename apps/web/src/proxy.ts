@@ -9,6 +9,9 @@ export function proxy(req: NextRequest) {
     "font-src 'self'", `connect-src 'self' blob: data:${dev ? ' ws: wss:' : ''}`, "worker-src 'self' blob:", "media-src 'self' blob:", "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
   ].join('; ');
   const headers = new Headers(req.headers); headers.set('x-nonce', nonce); headers.set('content-security-policy', csp); headers.set('x-path', req.nextUrl.pathname + req.nextUrl.search);
-  const res = NextResponse.next({ request: { headers } }); res.headers.set('content-security-policy', csp); return res;
+  const res = NextResponse.next({ request: { headers } }); res.headers.set('content-security-policy', csp);
+  // Set here and not in next.config.ts, where the address of the moment of building would be used.
+  if (process.env.APP_URL?.startsWith('https://')) res.headers.set('strict-transport-security', 'max-age=31536000');
+  return res;
 }
 export const config = { matcher: [{ source: '/((?!api|_next/static|_next/image|img/|widget.js|favicon.ico|icon|apple-icon|manifest.webmanifest|\\.well-known).*)', missing: [{ type: 'header', key: 'next-router-prefetch' }] }] };

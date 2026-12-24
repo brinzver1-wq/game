@@ -2,11 +2,9 @@ import path from 'node:path';
 import type { NextConfig } from 'next';
 
 const root = path.join(import.meta.dirname, '..', '..');
-const https = (process.env.APP_URL ?? '').startsWith('https://');
 const common = [
   { key: 'x-content-type-options', value: 'nosniff' }, { key: 'x-frame-options', value: 'DENY' }, { key: 'cross-origin-opener-policy', value: 'same-origin-allow-popups' },
   { key: 'permissions-policy', value: 'camera=(self), microphone=(), geolocation=(), payment=(), usb=()' },
-  ...(https ? [{ key: 'strict-transport-security', value: 'max-age=31536000; includeSubDomains' }] : []),
 ];
 export default {
   transpilePackages: ['@bodyid/engine', '@bodyid/viewer'],

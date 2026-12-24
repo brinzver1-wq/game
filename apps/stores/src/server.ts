@@ -61,6 +61,6 @@ for (const id of Object.keys(SHOPS) as StoreId[]) {
     const font = u.pathname.match(/^\/font\/(\d)$/); if (font && theme.fonts[Number(font[1])]) { const p = require.resolve(theme.fonts[Number(font[1])].file); res.writeHead(200, { 'content-type': 'font/woff2', 'cache-control': 'public, max-age=86400' }); return void createReadStream(p).pipe(res); }
     if (/^\/img\/[a-z0-9-]+\.webp$/.test(u.pathname)) return file(path.join(publicDir, id, u.pathname));
     return send(404, 'text/html', page(id, 'Not found', html`<p class="empty">This page does not exist. <a href="/"><u>Back to the shop</u></a></p>`));
-  }).listen(port, () => console.log(`[shops] ${theme.name} is open at ${site} (${items.length} products from ${price(Math.min(...items.map((i) => i.price)))})`));
+  }).listen(port, process.env.BODYID_HOST, () => console.log(`[shops] ${theme.name} is open at ${site} (${items.length} products from ${price(Math.min(...items.map((i) => i.price)))})`));
   if (secret) sendCatalogue({ app: APP, secret, brand: theme.brand, site, items }).then((m) => console.log(`[shops] ${m}`), (e) => console.error(`[shops] ${e.message}`)); else console.warn(`[shops] ${theme.name} has no BODY ID secret key, so its products are not sent. Run "npm run setup".`);
 }

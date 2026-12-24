@@ -18,6 +18,13 @@ try { const { chromium } = createRequire(import.meta.url)('playwright') as typeo
 
 const healthy = async () => { try { return (await Promise.all([`${APP}/api/health`, NORRVIK, KIOSK].map((u) => fetch(u, { signal: AbortSignal.timeout(4000) })))).every((r) => r.ok); } catch { return false; } };
 let app: ChildProcess | null = null, data = '';
+/** Both shops send their products when they start. Until BODY ID has them, the button answers "try again in a moment". */
+async function stocked() {
+  for (const [shop, key] of [[NORRVIK, 'pk_demo_norrvik_publishable'], [KIOSK, 'pk_demo_kiosk66_publishable']]) {
+    const productId = (await (await fetch(shop)).text()).match(/href="\/p\/([\w-]+)/)?.[1], ask = () => fetch(`${APP}/api/v1/widget/sessions`, { method: 'POST', headers: { origin: shop, 'content-type': 'application/json' }, body: JSON.stringify({ key, productId, returnUrl: `${shop}/p/${productId}` }) });
+    for (let i = 0; !(await ask()).ok; i++) { if (i > 40) throw new Error(`BODY ID did not receive the products of ${shop}.`); await new Promise((r) => setTimeout(r, 500)); }
+  }
+}
 async function start() {
   if (await healthy()) return console.log('Using the app that is already running.\n');
   data = mkdtempSync(path.join(tmpdir(), 'bodyid-e2e-')); console.log('Starting the app with an empty database …\n');
@@ -98,7 +105,7 @@ const journeys: Record<string, { options: BrowserContextOptions; run: (v: Visito
     });
     await v.step('opens the shop outside and stays usable', async (p) => {
       await p.goto(`${APP}/discover?store=ret_demo_norrvik`); await p.getByText('Everyday tee').first().click(); await p.waitForURL('**/try/**'); let outside = ''; await p.route(`${NORRVIK}/**`, (r) => { if (r.request().isNavigationRequest()) { outside = r.request().url(); return r.fulfill({ status: 204 }); } return r.continue(); });
-      const b = p.getByRole('button', { name: 'Open at Norrvik' }); await b.click(); await p.waitForTimeout(500); expect(whereTo(outside, APP) === 'browser' && outside.includes('/p/'), `the shop page was not opened: ${outside}`); await p.locator('button:not([disabled])', { hasText: 'Open at Norrvik' }).waitFor();
+      const b = p.getByRole('button', { name: 'Open at Norrvik' }); await b.click(); for (let i = 0; i < 40 && !outside; i++) await p.waitForTimeout(250); expect(whereTo(outside, APP) === 'browser' && outside.includes('/p/'), `the shop page was not opened: ${outside}`); await p.locator('button:not([disabled])', { hasText: 'Open at Norrvik' }).waitFor();
     });
   } },
 
@@ -122,7 +129,7 @@ const journeys: Record<string, { options: BrowserContextOptions; run: (v: Visito
   } },
 };
 
-await start();
+await start(); await stocked();
 const want = process.argv[2]?.toLowerCase(), chosen = Object.entries(journeys).filter(([n]) => !want || n.includes(want)), t0 = Date.now(), browser = await launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 try {
   // Without a graphics card every browser needs most of a processor core for the 3D view.
