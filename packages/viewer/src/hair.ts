@@ -1,6 +1,7 @@
 /** Hair as layered strand ribbons that start on the scalp, follow a combing direction and fall with gravity. */
 import * as THREE from 'three';
-import { buildSdf, sampleSdf, type Sdf } from '@bodyid/engine/cloth/sdf';
+import { bodyNormals, grownSdf } from '@bodyid/engine/cloth/grow';
+import { buildSdf, closestTri, sampleSdf, type Sdf } from '@bodyid/engine/cloth/sdf';
 import type { BodyAsset } from '@bodyid/engine/body/asset';
 import type { BodyMesh } from '@bodyid/engine/body/model';
 import type { HairStyle } from './look-types.ts';
@@ -13,6 +14,11 @@ const STYLE: Record<Exclude<HairStyle, 'shaved'>, { n: number; len: number; seg:
   long: { n: 760, len: 47, seg: 24, width: 2.7, lift: 0.8, stiff: 0.25, curl: 0.12, spread: 0.07 },
   bun: { n: 620, len: 15, seg: 9, width: 2.2, lift: 0.22, stiff: 0.95, curl: 0, spread: 0.04 },
 };
+
+/** Styles that are long enough to touch the clothes. */
+export const REACHES: ReadonlySet<HairStyle> = new Set(['bob', 'long']);
+/** A garment as hair feels it: its points, the highest of them, and which ones belong to a hood. */
+export interface Cloth { pos: Float32Array; top: number; hood: [from: number, to: number] | null }
 
 /** 0-1 per body vertex: where hair grows. Measured on the head itself, so it follows every head size. */
 export function scalpWeight(b: BodyMesh): Float32Array {
@@ -44,6 +50,8 @@ let strands: THREE.Texture | null = null;
 
 export class HairView {
   readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>;
+  /** Combed, but not shown yet. */
+  private next: THREE.BufferGeometry | null = null;
   private readonly asset: BodyAsset;
   constructor(asset: BodyAsset) {
     this.asset = asset; strands ??= strandTexture();
@@ -52,9 +60,23 @@ export class HairView {
   }
   // The texture averages about 65 % grey, so the tint is lifted to end up at the chosen colour.
   setColour(hex: string) { this.mesh.material.color.set(hex).multiplyScalar(1.9); }
-  build(b: BodyMesh, style: HairStyle, scalp: Float32Array) {
+  /** Head and shoulders with the clothes on them, without hoods. */
+  private dressed(b: BodyMesh, skin: Sdf, cloth: Cloth[], yMin: number): { sdf: Sdf; on: (x: number, y: number, z: number) => boolean } {
+    const extent = new Float32Array(b.pos.length / 3), s = new Float64Array(4);
+    for (const { pos, hood } of cloth) for (let i = 0; i < pos.length / 3; i++) {
+      const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2]; if (y < yMin + 4 || (hood && i >= hood[0] && i < hood[1])) continue;
+      const t = closestTri(skin, x, y, z); if (t < 0) continue; sampleSdf(skin, x, y, z, s);
+      for (let e = 0; e < 3; e++) { const v = b.tris[t + e]; extent[v] = Math.max(extent[v], s[0] + 0.2); }
+    }
+    const sdf = grownSdf(this.asset, b, bodyNormals(b), extent, { yMin });
+    return { sdf, on: (x, y, z) => { sampleSdf(sdf, x, y, z, s); const t = s[0] < 0.6 ? closestTri(sdf, x, y, z) : -1; return t >= 0 && extent[b.tris[t]] > 0 && extent[b.tris[t + 1]] > 0 && extent[b.tris[t + 2]] > 0; } };
+  }
+  /** Combs the hair. It changes at once, or with `later` as soon as `show` is called. */
+  build(b: BodyMesh, style: HairStyle, scalp: Float32Array, cloth: Cloth[] = [], later = false) {
     this.mesh.visible = style !== 'shaved'; if (style === 'shaved') return;
-    const o = STYLE[style], P = b.pos, T = b.tris, reach = style === 'long' ? 62 : 34, sdf: Sdf = buildSdf(P, T, 1, b.height - reach), s = new Float64Array(4);
+    const o = STYLE[style], P = b.pos, T = b.tris, reach = style === 'long' ? 62 : 34, yMin = b.height - reach, skin = buildSdf(P, T, 1, { yMin }), s = new Float64Array(4);
+    // Long hair falls over the clothes. A bob ends where it touches them, and so does all hair that hangs into a hood.
+    const near = REACHES.has(style) ? cloth.filter((c) => c.top > yMin + 4) : [], clothes = near.length ? this.dressed(b, skin, near, yMin) : null, hood = near.some((c) => c.hood), over = style === 'long' && !hood, sdf = clothes && over ? clothes.sdf : skin, end = clothes && !over ? clothes.on : null;
     let seed = 4242; const r = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
     // Triangles of the scalp, weighted by area.
     const list: number[] = [], cum: number[] = []; let total = 0;
@@ -76,15 +98,16 @@ export class HairView {
       d = d.map((v) => v + (r() - 0.5) * o.spread);
       { const l = Math.hypot(d[0], d[1], d[2]); for (let e = 0; e < 3; e++) p[e] -= (d[e] / l) * (style === 'crop' ? 1.1 : 0.7); } // start a little before the root so partings stay closed
       const layer = 0.12 + r() * o.lift * (style === 'short' ? (n[1] > 0.35 ? 1.25 : 0.32) : 1), len = (0.78 + r() * 0.3) * (style === 'short' ? 0.3 + 0.7 * Math.min(1, Math.max(0, (n[1] - 0.05) / 0.45)) : 1), tone = 0.7 + r() * 0.5, w0 = o.width * (0.7 + r() * 0.6) * scale, phase = r() * 6.28, start = pos.length / 3;
-      const cut = style === 'bob' ? b.landmarks.nape[1] - 0.5 * scale + (r() - 0.5) * 0.7 - Math.max(0, p[2] - crown[2]) * 0.12 : -Infinity, temple = 6.9 * scale, faceTop = b.joints['joint-l-eye'][1] + 5.4 * scale, faceZ = b.joints['joint-l-eye'][2] - 5 * scale;
+      const cut = style === 'bob' || (hood && style === 'long') ? b.landmarks.nape[1] - 0.5 * scale + (r() - 0.5) * 0.7 - Math.max(0, p[2] - crown[2]) * 0.12 : -Infinity, temple = 6.9 * scale, faceTop = b.joints['joint-l-eye'][1] + 5.4 * scale, faceZ = b.joints['joint-l-eye'][2] - 5 * scale;
       let steps = o.seg, q = p.slice();
       for (let k = 0; k <= steps; k++) {
         const f = k / steps; sampleSdf(sdf, q[0], q[1], q[2], s); gl = Math.hypot(s[1], s[2], s[3]); if (gl > 0.2) n = [s[1] / gl, s[2] / gl, s[3] / gl];
         const off = layer * Math.min(1, f * 3.2 + 0.15); if (s[0] < off && gl > 0.2) for (let e = 0; e < 3; e++) q[e] += n[e] * (off - s[0]);
+        const stop = q[1] < cut || (k > 2 && !!end?.(q[0], q[1], q[2]));
         const dl = Math.hypot(d[0], d[1], d[2]) || 1, dir = d.map((v) => v / dl); let x = [dir[1] * n[2] - dir[2] * n[1], dir[2] * n[0] - dir[0] * n[2], dir[0] * n[1] - dir[1] * n[0]]; const xl = Math.hypot(x[0], x[1], x[2]) || 1; x = x.map((v) => v / xl);
         const wd = w0 * (k === 0 ? 0.8 : 1 - f * 0.25), turn = phase + f * (style === 'curly' ? 15 : 7), sway = o.curl ? Math.sin(turn) * o.curl * Math.min(1, f * 4) : 0, out = style === 'curly' ? Math.cos(turn) * o.curl * Math.min(1, f * 4) : 0;
         for (const g of [-1, 1]) { pos.push(q[0] + x[0] * (g * wd * 0.5 + sway) + n[0] * out, q[1] + x[1] * (g * wd * 0.5 + sway) + n[1] * out, q[2] + x[2] * (g * wd * 0.5 + sway) + n[2] * out); const nx = n.map((v, e) => v + x[e] * g * 0.35), nl = Math.hypot(nx[0], nx[1], nx[2]); nor.push(nx[0] / nl, nx[1] / nl, nx[2] / nl); uv.push(g * 0.5 + 0.5, f * 0.98 + 0.01); const c2 = tone * (0.55 + 0.45 * Math.min(1, f * 2.2 + layer * 0.35)); col.push(c2, c2, c2); }
-        if (q[1] < cut) { steps = k; for (let e = 0; e <= k; e++) for (const g of [0, 1]) uv[(start + e * 2 + g) * 2 + 1] = (e / k) * 0.86 + 0.01; }
+        if (stop) { steps = k; for (let e = 0; e <= k; e++) for (const g of [0, 1]) uv[(start + e * 2 + g) * 2 + 1] = (e / k) * 0.86 + 0.01; }
         if (k === steps) break;
         // Hair is held up by the head; past its widest point it simply falls. In front it is combed past the temples first, which keeps the face free.
         const parted = style === 'bob' || style === 'long', held = parted && q[2] > faceZ && Math.abs(q[0]) < temple;
@@ -110,6 +133,7 @@ export class HairView {
         for (let k = 0; k <= 7; k++) { const th = from + k * 0.42, n = u.map((q, e) => q * Math.cos(th) + v[e] * Math.sin(th)); for (const g of [-1, 1]) { pos.push(...n.map((q, e) => c[e] + q * rr * (e === 1 ? 0.86 : 1) + A[e] * g * 0.7)); nor.push(...n); uv.push(g * 0.5 + 0.5, (k / 7) * 0.8 + 0.02); col.push(tone, tone, tone); } if (k < 7) { const q = start + k * 2; idx.push(q, q + 1, q + 2, q + 1, q + 3, q + 2); } } }
     }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
-    this.mesh.geometry.dispose(); this.mesh.geometry = g; void this.asset;
+    this.next?.dispose(); this.next = g; if (!later) this.show();
   }
+  show() { if (this.next) { this.mesh.geometry.dispose(); this.mesh.geometry = this.next; this.next = null; } }
 }

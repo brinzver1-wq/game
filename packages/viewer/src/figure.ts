@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import type { BodyAsset } from '@bodyid/engine/body/asset';
 import type { BodyMesh } from '@bodyid/engine/body/model';
 import { AvatarView, type AvatarTextures } from './avatar.ts';
+import type { Cloth } from './hair.ts';
 import type { AvatarLook } from './look-types.ts';
 import type { LookView } from './look.ts';
 
-const NEVER = 1e6, ease = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
+const NEVER = 1e6, NOTHING: Cloth[] = [], ease = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
 
 /** One standing body with its clothes. Most screens show one, comparing two looks shows the same body twice. */
 export class Figure {
@@ -36,7 +37,7 @@ export class Figure {
   wear(next: LookView | null, fit: number, animate: boolean) {
     this.wait(false); this.leaving?.dispose(); this.leaving = this.look; this.look = next;
     if (next) { next.clip([this.stay]); next.setFit(fit); this.group.add(next.group); } this.leaving?.clip([this.go]);
-    this.base(-1e3);
+    this.base(-1e3); this.avatar.hairOver(next?.cloth ?? NOTHING, true);
     // Skin that either look covers stays pulled in until the change is over.
     const a = this.leaving?.hidden, b = next?.hidden, both = a && b ? a.map((v, i) => v | b[i]) : a ?? b;
     if (this.body) this.avatar.setBody(this.body, both, { hair: false });
@@ -44,7 +45,7 @@ export class Figure {
   }
   /** Ends a change of clothes at once. */
   settle() {
-    this.sweep = 1; this.leaving?.dispose(); this.leaving = null; this.stay.constant = NEVER; this.line = null;
+    this.avatar.showHair(); this.sweep = 1; this.leaving?.dispose(); this.leaving = null; this.stay.constant = NEVER; this.line = null;
     if (this.body) this.avatar.setBody(this.body, this.look?.hidden, { hair: false });
     this.base();
   }
@@ -54,7 +55,7 @@ export class Figure {
   step(now: number, dt: number, top: number): boolean {
     if (this.travelling) this.line = top * (0.5 - 0.44 * Math.cos(now / 900));
     if (!this.changing) return false;
-    this.sweep = Math.min(1, this.sweep + dt / 1.05); const y = -2 + (top + 4) * ease(this.sweep); this.stay.constant = y; this.go.constant = -y; this.line = y; this.base(y);
+    this.sweep = Math.min(1, this.sweep + dt / 1.05); const y = -2 + (top + 4) * ease(this.sweep); this.stay.constant = y; this.go.constant = -y; this.line = y; this.base(y); if (this.body && y - this.lift > this.body.landmarks.nape[1]) this.avatar.showHair();
     if (this.sweep === 1) this.settle(); return true;
   }
 }

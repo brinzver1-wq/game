@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { BodyAsset } from '@bodyid/engine/body/asset';
 import type { BodyMesh } from '@bodyid/engine/body/model';
 import { smoothNormals } from '@bodyid/engine/glb';
-import { HairView, scalpWeight } from './hair.ts';
+import { HairView, REACHES, scalpWeight, type Cloth } from './hair.ts';
 import { DEFAULT_LOOK, type AvatarLook } from './look-types.ts';
 
 export interface AvatarTextures { skinMasks: THREE.Texture; layerMask: THREE.Texture }
@@ -91,6 +91,7 @@ export class AvatarView {
   private look: AvatarLook;
   private current: BodyMesh | null = null;
   private scalp: Float32Array | null = null;
+  private cloth: Cloth[] = [];
   constructor(asset: BodyAsset, tex: AvatarTextures, look: AvatarLook = DEFAULT_LOOK) {
     this.asset = asset; this.look = look;
     const g = new THREE.BufferGeometry();
@@ -125,7 +126,10 @@ export class AvatarView {
     if (restyle) this.restyle();
   }
   /** Rebuilds the hair. Separate from `setBody`, because it is too slow to run on every slider step. */
-  restyle() { if (this.current && this.scalp) this.hair.build(this.current, this.look.hairStyle, this.scalp); }
+  restyle(later = false) { if (this.current && this.scalp) this.hair.build(this.current, this.look.hairStyle, this.scalp, this.cloth, later); }
+  /** Lets long hair fall over these clothes: at once, or with `later` as soon as `showHair` is called. */
+  hairOver(cloth: Cloth[], later = false) { if (cloth === this.cloth) return; this.cloth = cloth; if (REACHES.has(this.look.hairStyle)) this.restyle(later); }
+  showHair() { this.hair.show(); }
   setBody(b: BodyMesh, hidden?: Uint8Array, o: { hair?: boolean } = {}) {
     this.current = b; this.body.material.look.uLong.value.w = b.joints.foot_l[1] + 2.5;
     const { render } = this.asset, p = this.body.geometry.attributes.position as THREE.BufferAttribute, nrm = this.body.geometry.attributes.normal as THREE.BufferAttribute;

@@ -11,7 +11,7 @@ const asset = parseBodyAsset(await (await fetch('/body.bin')).arrayBuffer()), so
 
 async function shoot(s: Shot): Promise<string> {
   const mesh = solver.mesh(s.shape), look = s.dressed ? await LookView.load(await (await fetch(`/${s.name}`)).arrayBuffer(), s.worn, asset.verts, { resolution: 2048, anisotropy: 16 }) : null, avatar = new AvatarView(asset, tex, s.avatar), turn = new THREE.Group();
-  avatar.setBody(mesh, look?.hidden); avatar.longLayer(!!look && !look.legs); avatar.neckline(look?.neckline ?? null); turn.add(avatar.group); if (look) { turn.add(look.group); turn.position.y = look.sole; look.setFit(s.fit ? 1 : 0); } turn.rotation.y = s.yaw ?? 0; scene.add(turn); studio.floor.visible = !s.outline && !s.range;
+  if (look) avatar.hairOver(look.cloth); avatar.setBody(mesh, look?.hidden); avatar.longLayer(!!look && !look.legs); avatar.neckline(look?.neckline ?? null); turn.add(avatar.group); if (look) { turn.add(look.group); turn.position.y = look.sole; look.setFit(s.fit ? 1 : 0); } turn.rotation.y = s.yaw ?? 0; scene.add(turn); studio.floor.visible = !s.outline && !s.range;
   // The same distance and scale for everyone, so bodies and sizes can be compared.
   const [lo, hi] = s.range ?? [-7, 187], half = (hi - lo) / 2, d = half / Math.tan((cam.fov * Math.PI) / 360); cam.aspect = s.w / s.h; cam.position.set(0, lo + half + d * 0.035, d); cam.lookAt(0, lo + half, 0); cam.updateProjectionMatrix();
   r.setSize(s.w * SS, s.h * SS, false); r.render(scene, cam); r.render(scene, cam);

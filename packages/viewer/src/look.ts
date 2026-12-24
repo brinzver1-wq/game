@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { decodeHidden, readGlb, smoothNormals, type FabricName, type GarmentExtras, type GarmentLook, type LookExtras } from '@bodyid/engine';
+import { decodeHidden, PADDING, readGlb, smoothNormals, type FabricName, type GarmentExtras, type GarmentLook, type LookExtras } from '@bodyid/engine';
 import { paintAtlas, QUILT } from './atlas.ts';
 import { NECK } from './avatar.ts';
 import { garmentMaterial, type GarmentMaterial, type ViewMode } from './fabric.ts';
+import type { Cloth } from './hair.ts';
 
 export interface WornItem { id: string; look: GarmentLook; fabric: FabricName; /** Trousers, shorts, skirts and dresses: the legs belong to this piece. */ legs?: boolean; shoe?: { upper: string; sole?: string; laces?: string; leather?: boolean } }
 
@@ -22,6 +23,8 @@ export class LookView {
   /** Height of the front neckline at every centimetre from the middle. Null when nothing closes over the chest. */
   neckline: number[] | null = null;
   hidden: Uint8Array | undefined;
+  /** Everything long hair can fall on. */
+  readonly cloth: Cloth[] = [];
   private readonly mats: GarmentMaterial[] = [];
   private readonly trash: { dispose(): void }[] = [];
   static async load(file: ArrayBuffer, items: WornItem[], verts: number, o: { resolution?: number; anisotropy?: number } = {}): Promise<LookView> {
@@ -38,11 +41,13 @@ export class LookView {
       const { panels } = m.extras as unknown as GarmentExtras, n = m.pos.length / 3, closed = panels.findIndex((p) => p.name === 'front' && p.edges.some((e) => e.seam === 'shL')); // a front with shoulder seams, so not a skirt
       if (closed >= 0) v.neckline = necklineOf(m, closed);
       if (item.look.details?.includes('quilted')) {
-        // Padding: every chamber between two seams bulges outwards.
-        const P = m.pos, N = m.normal, puffed = new Float32Array(P);
-        for (let i = 0; i < n; i++) { const pn = panels[m.fit![i * 4 + 2]], soft = pn.part === 'main' && !/leaf|stand/.test(pn.name), h = soft ? 1.7 * Math.abs(Math.sin((m.uv![i * 2 + 1] / QUILT) * Math.PI)) ** 0.6 : 0.5; for (let e = 0; e < 3; e++) puffed[i * 3 + e] += N[i * 3 + e] * h; }
+        // Padding: every chamber between two seams bulges outwards. Where panels are sewn together, both sides take the lower height, or a slit would open.
+        const P = m.pos, N = m.normal, puffed = new Float32Array(P), low = new Map<string, number>(), at = (i: number) => `${P[i * 3]},${P[i * 3 + 1]},${P[i * 3 + 2]}`;
+        for (let i = 0; i < n; i++) { const pn = panels[m.fit![i * 4 + 2]], soft = pn.part === 'main' && !/leaf|stand/.test(pn.name), h = soft ? PADDING * Math.abs(Math.sin((m.uv![i * 2 + 1] / QUILT) * Math.PI)) ** 0.6 : 0.5; low.set(at(i), Math.min(low.get(at(i)) ?? Infinity, h)); }
+        for (let i = 0; i < n; i++) { const h = low.get(at(i))!; for (let e = 0; e < 3; e++) puffed[i * 3 + e] += N[i * 3 + e] * h; }
         P.set(puffed); m.normal.set(smoothNormals(P, m.index)); (g.attributes.position as THREE.BufferAttribute).needsUpdate = (g.attributes.normal as THREE.BufferAttribute).needsUpdate = true;
       }
+      const hood = panels.find((p) => p.name === 'hood'); v.cloth.push({ pos: m.pos, top: m.pos.reduce((a, y, i) => (i % 3 === 1 && y > a ? y : a), 0), hood: hood ? [hood.from, hood.to] : null });
       const photo = item.look.photo ? await new THREE.ImageLoader().setCrossOrigin('anonymous').loadAsync(item.look.photo.url).catch(() => undefined) : undefined;
       const a = paintAtlas(panels, item.look, size, photo), uv = new Float32Array(n * 2), fit = new Float32Array(n * 2);
       for (let i = 0; i < n; i++) { const [x, y] = a.map(m.fit![i * 4 + 2], m.uv![i * 2], m.uv![i * 2 + 1]); uv[i * 2] = x; uv[i * 2 + 1] = y; fit[i * 2] = m.fit![i * 4] / 255; fit[i * 2 + 1] = m.fit![i * 4 + 1] / 255; }
