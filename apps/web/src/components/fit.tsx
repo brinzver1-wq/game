@@ -37,10 +37,12 @@ export function FitZones({ report, size }: { report: FitReport; size: string | n
   const s = report.sizes.find((q) => q.label === size); if (!s?.zones.length) return null;
   return <ul className="zones">{s.zones.map((z) => <li key={z.key}><div className="row between"><b>{z.label}</b><span className={`verdict ${toneOf(z.verdict)}`}>{wordOf(z)}</span></div><ZoneScale z={z} /><p className="small muted">{z.note} You {cm(z.body)}, garment {cm(z.garment)} cm{z.assumed ? ' (assumed, not in the shop’s chart)' : ''}.</p></li>)}</ul>;
 }
+/** How often out of 10 the best size stays the best when the measurements are slightly off. */
+export const wins = (r: FitReport) => Math.max(1, Math.min(10, Math.round(r.confidence * 10)));
 /** What we would tell a friend: the size, how sure we are, and what to take otherwise. */
 export function FitSummary({ report, size, name }: { report: FitReport; size: string | null; name: string }) {
   if (report.basis === 'none' || !report.recommended) return <p>{report.notes[0] ?? 'No size advice for this product.'}</p>;
-  const n = Math.max(1, Math.min(10, Math.round(report.confidence * 10))), other = report.runnerUp;
+  const n = wins(report), other = report.runnerUp;
   return <p>{size === report.recommended ? <><b>{size} is your best match</b> for this {name}. </> : <><b>We would pick {report.recommended}</b> for you, not {size}. </>}{n >= 10 ? 'It stays the best match even if your measurements are slightly off.' : <>If your measurements are slightly off, it still wins about {n} times out of 10{other ? <>; otherwise {other}</> : null}.</>}</p>;
 }
 /** The difference between garment and body in a few words, such as "6 cm of room". */

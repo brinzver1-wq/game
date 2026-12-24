@@ -8,7 +8,7 @@ import type { SavedOutfitView } from '@/server/services/library';
 import type { ItemView } from '@/server/services/pieces';
 import type { BodyView } from '@/server/services/profile';
 import type { SessionView, TriedView } from '@/server/services/tryon';
-import { easeText, SizeStrip, toneOf, wordOf } from '../fit.tsx';
+import { easeText, SizeStrip, toneOf, wins, wordOf } from '../fit.tsx';
 import { Icon } from '../icons.tsx';
 import { StageView, TurnButtons, useBody, useStage } from '../stage.tsx';
 import { Button, Dialog, Notice, useToast } from '../ui.tsx';
@@ -51,7 +51,7 @@ export function Compare({ body, initial, recent, looks }: { body: BodyView; init
       <table className="versus-table">
         <thead><tr>{both.map((s, i) => <th key={i} scope="col">{s ? <Piece s={s} onChange={() => setPick(i as Side)} /> : <div className="versus-empty"><p className="small muted">Choose a second piece, from the same shop or another one.</p><Button small icon="plus" onClick={() => setPick(1)}>Choose</Button></div>}</th>)}</tr></thead>
         {row('Size', (s, i) => { const m = mainOf(s); return <SizeStrip report={m.report} sizes={m.product.sizes} value={m.size} label={`Size of ${m.product.name}, ${WHERE[i]}`} onChange={(size) => sides[i].edit(m.productId, { size })} />; })}
-        {row('Best size for you', (s) => { const r = mainOf(s).report; return !r?.recommended || r.basis === 'none' ? <span className="small muted">No size advice</span> : <><b>{r.recommended}</b><span className="small muted">Wins about {Math.max(1, Math.min(10, Math.round(r.confidence * 10)))} times out of 10 if your measurements are slightly off</span></>; })}
+        {row('Best size for you', (s) => { const r = mainOf(s).report; return !r?.recommended || r.basis === 'none' ? <span className="small muted">No size advice</span> : <><b>{r.recommended}</b><span className="small muted">{wins(r) >= 10 ? 'Stays the best match even' : `Wins about ${wins(r)} times out of 10`} if your measurements are slightly off</span></>; })}
         {keys.map(([key, label]) => row(label, (_s, i) => { const z = zones[i].find((q) => q.key === key); return z ? <><b className={`verdict ${toneOf(z.verdict)}`}>{wordOf(z)}</b><span className="small">{easeText(z)}{z.assumed && <span className="muted"> (assumed)</span>}</span></> : <span className="small muted">Not compared</span>; }))}
         {both.some((s) => s && s.items.length > 1) && row('Worn with', (s) => { const more = s.items.filter((i) => i.source !== 'selected'); return more.length ? <span className="small">{more.map((i) => `${i.product.name}${i.size ? ` ${i.size}` : ''}`).join(', ')}</span> : <span className="small muted">Nothing else</span>; })}
         <tbody><tr>{both.map((s, i) => <td key={i}>{s && <Ways s={s} />}</td>)}</tr></tbody>
