@@ -30,6 +30,8 @@ describe('accounts', () => {
     const [mail] = await (await db()).select().from(t.devMail).where(eq(t.devMail.to, 'mia@example.com')), token = mail.text.match(/reset-password\/([\w-]+)/)![1];
     expect((await b.auth('/reset-password', { newPassword: 'a brand new password', token })).status).toBe(200); expect((await b.auth('/reset-password', { newPassword: 'again and again 1', token })).status).toBe(400);
     expect((await b.auth('/sign-in/email', { email: 'mia@example.com', password: 'a brand new password' })).status).toBe(200); expect((await old.app('GET', '/me')).status).toBe(401); // old sessions are closed
+    // The other device still sends the cookie of its ended session. Logging in there must work at the first attempt.
+    expect(old.cookies.has('bodyid.session_token')).toBe(true); expect((await old.auth('/sign-in/email', { email: 'mia@example.com', password: 'a brand new password' })).status).toBe(200); expect((await old.app('GET', '/me')).status).toBe(200);
     expect((await b.auth('/request-password-reset', { email: 'nobody@example.com', redirectTo: '/reset' })).status).toBe(200); // does not reveal who has an account
   });
 });

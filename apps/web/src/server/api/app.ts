@@ -15,6 +15,7 @@ import * as lib from '../services/library.ts';
 import { avatarFile, consentView, deleteBody, exportAll, setConsent } from '../services/privacy.ts';
 import { browse, productFor, shopperView } from '../services/products.ts';
 import * as body from '../services/profile.ts';
+import { changeAddress, confirmCode, sendCode } from '../services/confirm.ts';
 import { recommend, stylingInput } from '../services/styling.ts';
 import * as tryon from '../services/tryon.ts';
 import { fileResponse, router } from './router.ts';
@@ -49,6 +50,11 @@ export const appApi = router<CurrentUser>('/api/app', requireUser, {
   'PATCH /me': async (req, _p, u) => {
     const v = await input(req, z.object({ name: z.string().trim().min(1).max(80).optional(), language: z.enum(['en']).optional(), stylePrefs: z.array(z.enum(STYLES)).max(9).optional(), notifications: z.object({ results: z.boolean(), stores: z.boolean() }).optional() }));
     await (await db()).update(t.user).set({ ...v, updatedAt: new Date() }).where(eq(t.user.id, u.id)); return json(await appState(u));
+  },
+  'POST /confirm': async (req, _p, u) => { limit(`confirm:${u.id}`, 20, 900); await confirmCode(u.id, (await input(req, z.object({ code: z.string().transform((c) => c.replace(/\s/g, '')).pipe(z.string().regex(/^\d{6}$/, 'must have 6 digits')) }))).code); return json({ ok: true }); },
+  'POST /confirm/send': async (req, _p, u) => {
+    const v = await input(req, z.object({ email: z.string().trim().toLowerCase().pipe(z.email('is not an email address')).default(u.email) })); if (!u.unconfirmed) throw new ApiError(409, 'already_confirmed', 'This email address is already confirmed.');
+    limit(`confirm-send:${u.id}`, 5, 3600); limit(`confirm-send:${v.email}`, 5, 3600); if (v.email !== u.email) await changeAddress(u.id, v.email); await sendCode(u.id, v.email); return json({ ok: true });
   },
   'GET /export': async (_r, _p, u) => fileResponse(new TextEncoder().encode(JSON.stringify(await exportAll(u.id), null, 2)), 'application/json', { name: 'body-id-export.json' }),
   'POST /consent': async (req, _p, u) => { const v = await input(req, z.object({ kind: z.enum(CONSENTS), granted: z.boolean() })); await setConsent(u.id, v.kind, v.granted); return json(await appState(u)); },

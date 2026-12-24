@@ -1,3 +1,2 @@
-import { auth } from '@/server/auth.ts';
-const handler = async (req: Request) => (await auth()).handler(req);
-export { handler as GET, handler as POST };
+import { authHandler } from '@/server/auth.ts';
+export { authHandler as GET, authHandler as POST };

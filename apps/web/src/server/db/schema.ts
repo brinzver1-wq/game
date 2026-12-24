@@ -20,6 +20,8 @@ export const user = pgTable('user', {
   isAnonymous: boolean('is_anonymous').notNull().default(false),
   /** We store the confirmation, not a date of birth. */
   adultConfirmedAt: at('adult_confirmed_at'),
+  /** Set at sign-up when emails can be sent. Until the address is confirmed nothing else is stored, and after this time the account is removed. */
+  confirmBy: at('confirm_by'),
   language: text('language').notNull().default('en'),
   stylePrefs: jsonb('style_prefs').$type<Style[]>().notNull().default([]),
   notifications: jsonb('notifications').$type<{ results: boolean; stores: boolean }>().notNull().default({ results: true, stores: false }),

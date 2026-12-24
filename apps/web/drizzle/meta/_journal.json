@@ -15,6 +15,13 @@
       "when": 1798108160824,
       "tag": "0001_shops",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798111597355,
+      "tag": "0002_confirm",
+      "breakpoints": true
     }
   ]
 }

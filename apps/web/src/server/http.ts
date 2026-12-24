@@ -30,7 +30,8 @@ export async function input<S extends z.ZodType>(req: Request, schema: S): Promi
   return schema.parse(raw);
 }
 
-export interface CurrentUser { id: string; name: string; email: string; /** Looking around with a demo body, without an account. */ guest: boolean }
+export interface CurrentUser { id: string; name: string; email: string; /** Looking around with a demo body, without an account. */ guest: boolean; /** Signed up, but has not entered the code from the email yet. */ unconfirmed: boolean }
+export const toUser = (u: { id: string; name: string; email: string; isAnonymous?: boolean | null; confirmBy?: Date | null }): CurrentUser => ({ id: u.id, name: u.name, email: u.email, guest: !!u.isAnonymous, unconfirmed: !!u.confirmBy });
 /** Checks the session cookie. Requests that change something must also come from our own pages (CSRF protection). */
 export async function requireUser(req: Request): Promise<CurrentUser> {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -38,8 +39,9 @@ export async function requireUser(req: Request): Promise<CurrentUser> {
     if (!origin || (origin !== new URL(env.appUrl).origin && origin !== new URL(req.url).origin)) throw new ApiError(403, 'bad_origin', 'This request did not come from BODY ID.');
   }
   const s = await (await auth()).api.getSession({ headers: req.headers });
-  if (!s) throw new ApiError(401, 'signed_out', 'Please sign in first.');
-  return { id: s.user.id, name: s.user.name, email: s.user.email, guest: !!s.user.isAnonymous };
+  if (!s) throw new ApiError(401, 'signed_out', 'Please log in first.');
+  const u = toUser(s.user); if (u.unconfirmed && !new URL(req.url).pathname.startsWith('/api/app/confirm')) throw new ApiError(403, 'email_unconfirmed', 'Please confirm your email address first.');
+  return u;
 }
 
 const hits = new Map<string, number[]>();

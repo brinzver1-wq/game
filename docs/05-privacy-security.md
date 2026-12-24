@@ -7,7 +7,7 @@ GDPR or any other law.** The open points at the end need a data protection lawye
 
 | Data | Where | Kept |
 |---|---|---|
-| Name, email, scrambled password, date of the 18+ confirmation | Database | Until the account is deleted |
+| Name, email, scrambled password, date of the 18+ confirmation | Database | Until the account is deleted. 7 days if the email address is never confirmed |
 | Height, weight, measurements, body shape, skin, hair and eye colour | Database | Until the body or account is deleted |
 | Front and side photo for a scan | Encrypted file | Deleted right after measuring, 24 hours at most |
 | Photo for try-on pictures, and the pictures made from it | Encrypted file | 30 days at most. The pictures go when the photo goes |
@@ -57,7 +57,10 @@ long both keep the photos sent to them, has to be settled in the contract.
   (`BODYID_ENCRYPTION_KEY`). Each file is bound to its owner and name, so files cannot be swapped.
 - **Uploaded photos** are decoded and saved again, which removes location and other hidden data.
 - **Passwords** are stored with scrypt. Login attempts are limited. A new password signs out all other devices.
-- **Shop secrets and one-time links** are stored as hashes only. Links work once and expire after 15 minutes.
+- **Email addresses** of new accounts are confirmed with a 6-digit code before anything about a body can be stored. A code
+  works for 15 minutes and 5 tries. This needs a mail service; accounts made without one are not asked.
+- **Shop secrets, one-time links, password links and email codes** are stored as hashes only. Links from shops work once and
+  expire after 15 minutes.
 - **Addresses** never contain personal data.
 - **Other websites** cannot act for a signed-in person: changes need a request from BODY ID itself. Pages have a strict
   content security policy and cannot be embedded.
@@ -67,7 +70,7 @@ long both keep the photos sent to them, has to be settled in the contract.
 - **Secret keys** of outside services are only read on the server. None is sent to the browser or the phone app.
 
 Access between people, shops and guests is tested in `apps/web/test/access.test.ts`, deletion and expiry in
-`privacy.test.ts`, sending data out in `providers.test.ts`.
+`privacy.test.ts`, sending data out in `providers.test.ts`, email codes in `confirm.test.ts`.
 
 ## What a person can do alone
 
@@ -92,8 +95,7 @@ Legal, for a lawyer:
 
 Technical:
 
-- [ ] **Email addresses are not confirmed.** Someone who mistypes theirs could let a stranger reset the password. Turn on
-      email verification before a public launch
+- [ ] Connect a mail service. Without it nobody can recover a password, and email addresses are not confirmed
 - [ ] Two-factor login, at least for people who manage shops
 - [ ] Replacing the encryption key. Today a new key makes old files unreadable
 - [ ] Backups: keep them short, because deleted data lives on in them

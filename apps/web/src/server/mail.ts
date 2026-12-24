@@ -6,7 +6,7 @@ import { env } from './env.ts';
 /** Sends through Resend when configured. Otherwise the message is kept in the database and shown at /dev/mail. */
 export async function sendMail(to: string, subject: string, text: string): Promise<void> {
   if (env.mail) {
-    const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { authorization: `Bearer ${env.mail.key}`, 'content-type': 'application/json' }, body: JSON.stringify({ from: env.mail.from, to, subject, text }) });
+    const r = await fetch(`${env.mail.base}/emails`, { method: 'POST', headers: { authorization: `Bearer ${env.mail.key}`, 'content-type': 'application/json' }, body: JSON.stringify({ from: env.mail.from, to, subject, text }) });
     if (!r.ok) throw new Error(`Mail provider answered ${r.status}`);
     return;
   }

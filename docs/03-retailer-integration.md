@@ -8,7 +8,7 @@ described here.
 
 ## Quick start
 
-**1. Register.** Sign in, open `/business`, choose **Register a shop**. You get two keys:
+**1. Register.** Log in, open `/business`, choose **Register a shop**. You get two keys:
 
 | Key | Where it goes | What it can do |
 |---|---|---|

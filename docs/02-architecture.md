@@ -116,6 +116,7 @@ lets one of them migrate.
 
 ## Access rules
 
+- With a mail service connected, a new account can do nothing until its email address is confirmed.
 - Every shopper query filters by the signed-in user. Something that belongs to someone else answers 404, not 403.
 - A shop's secret key reaches only that shop's products and numbers. The public key works only on registered websites.
 - Changes need a request from our own address (CSRF), and pages have a strict content security policy.

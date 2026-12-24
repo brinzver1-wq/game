@@ -1,0 +1,1 @@
+ALTER TABLE "user" ADD COLUMN "confirm_by" timestamp with time zone;

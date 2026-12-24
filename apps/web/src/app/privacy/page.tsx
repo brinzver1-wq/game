@@ -12,7 +12,7 @@ const DAY = 86_400_000, days = (ms: number) => `${Math.round(ms / DAY)} days`;
 export default async function Page() {
   const scan = bodyScanProvider(), photo = providerFor('photo');
   const kept: [string, string, string][] = [
-    ['Account', 'Name, email address, a scrambled form of your password, the date you confirmed being an adult', 'Until you delete the account'],
+    ['Account', 'Name, email address, a scrambled form of your password, the date you confirmed being an adult', 'Until you delete the account. 7 days if you never confirm the email address'],
     ['Body', 'Height, weight, tape measurements, the 3D shape made from them, skin, hair and eye colour', 'Until you delete your body'],
     ['Photos of you', 'Only if you add them. Stored encrypted, together with the pictures made from them', 'At most 30 days. Deleting a photo also deletes its pictures'],
     ['Try-ons', 'Products, sizes and colours you opened, finished 3D results', `Results ${days(RETENTION.results)}, the list until you delete the account`],

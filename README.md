@@ -60,7 +60,7 @@ Put the keys into `.env` on the server and restart. Nothing else changes.
 |---|---|
 | `FASHN_API_KEY` | Watermarked demo picture → AI photo try-on, [about $0.075 per picture](https://fashn.ai/products/api) |
 | `BODYGRAM_API_KEY`, `BODYGRAM_ORG_ID` | Demo capture → measurements from two photos |
-| `RESEND_API_KEY`, `MAIL_FROM` | Emails shown at `/dev/mail` → real emails |
+| `RESEND_API_KEY`, `MAIL_FROM` | Emails shown at `/dev/mail` → real emails. New accounts then confirm their address with a code |
 | `DATABASE_URL` | Embedded database → your Postgres |
 | `S3_…` | Encrypted files on disk → encrypted files in S3-compatible storage |
 
@@ -107,5 +107,6 @@ docs               see below
 
 ## Licences
 
-The body model uses MakeHuman data (CC0) as bundled by [Anny](https://github.com/naver/anny). The fonts are under the SIL Open Font Licence, libraries keep
-their own licences. BODY ID itself has no licence yet: choose one before you publish or share the code.
+The body model uses MakeHuman data (CC0) as bundled by [Anny](https://github.com/naver/anny). The fonts are under the SIL
+Open Font Licence, libraries keep their own licences. BODY ID itself has no licence yet: choose one before you publish or
+share the code.

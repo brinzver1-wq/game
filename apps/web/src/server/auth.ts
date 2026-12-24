@@ -8,6 +8,7 @@ import { id } from './crypto.ts';
 import { db, t } from './db/client.ts';
 import { env } from './env.ts';
 import { sendMail } from './mail.ts';
+import { CONFIRM_WITHIN, sendCode } from './services/confirm.ts';
 import { files } from './storage.ts';
 
 async function create() {
@@ -21,8 +22,10 @@ async function create() {
       sendResetPassword: async ({ user, url }) => { await sendMail(user.email, 'Reset your BODY ID password', `Open this link to choose a new password. It works once and expires in one hour.\n\n${url}\n\nIf you did not ask for this, you can ignore this email.`); },
     },
     session: { expiresIn: 60 * 60 * 24 * 30, updateAge: 60 * 60 * 24 },
+    // Links for a new password are only stored as a hash, so a copy of the database cannot be used to open accounts.
+    verification: { storeIdentifier: 'hashed' },
     user: {
-      additionalFields: { adultConfirmedAt: { type: 'date', required: false, input: true } },
+      additionalFields: { adultConfirmedAt: { type: 'date', required: false, input: true }, confirmBy: { type: 'date', required: false, input: false } },
       deleteUser: { enabled: true, beforeDelete: async (u) => { await files.removeUser(u.id); } },
       changeEmail: { enabled: false },
     },
@@ -41,8 +44,15 @@ async function create() {
     // On a phone in the same network the app is opened by IP address, so development also trusts the address it is served from.
     trustedOrigins: (req) => (env.production || !req ? [env.appUrl] : [env.appUrl, new URL(req.url).origin, `http://${req.headers.get('host')}`]),
     advanced: { cookiePrefix: 'bodyid', useSecureCookies: env.appUrl.startsWith('https://') },
-    // Sessions do not record IP addresses.
-    databaseHooks: { session: { create: { before: async (s) => ({ data: { ...s, ipAddress: null } }) } } },
+    databaseHooks: {
+      user: { create: {
+        before: async (u) => ({ data: { ...u, confirmBy: env.mail && !(u as { isAnonymous?: boolean }).isAnonymous ? new Date(Date.now() + CONFIRM_WITHIN) : null } }),
+        // If the mail provider is down, the account still exists and the person can ask for a new code.
+        after: async (u) => { if ((u as { confirmBy?: Date | null }).confirmBy) await sendCode(u.id, u.email).catch((e) => console.error('[mail]', e)); },
+      } },
+      // Sessions do not record IP addresses.
+      session: { create: { before: async (s) => ({ data: { ...s, ipAddress: null } }) } },
+    },
     telemetry: { enabled: false },
   });
 }
@@ -57,3 +67,10 @@ async function keepGuestWork(guest: string, user: string): Promise<void> {
 export type Auth = Awaited<ReturnType<typeof create>>;
 const store = globalThis as typeof globalThis & { __bodyidAuth?: Promise<Auth> };
 export const auth = (): Promise<Auth> => (store.__bodyidAuth ??= create());
+/** Answers all login calls. A browser can still hold the cookie of a session that has ended, for example after a password
+ *  reset on another device. The library would then delete the cookie of the new session too, so the old one is dropped first. */
+export async function authHandler(req: Request): Promise<Response> {
+  const a = await auth();
+  if (!/\/sign-(in|up)\//.test(new URL(req.url).pathname) || !req.headers.has('cookie') || (await a.api.getSession({ headers: req.headers }))) return a.handler(req);
+  const headers = new Headers(req.headers); headers.delete('cookie'); return a.handler(new Request(req, { headers }));
+}

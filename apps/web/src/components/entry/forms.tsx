@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
+import { api, messageOf } from '@/lib/api';
 import { authClient } from '@/lib/auth-client';
 import { Button, Check, Field, Notice } from '../ui.tsx';
 
@@ -30,6 +31,27 @@ export function SignUp({ next }: { next: string }) {
     <p>Already have an account? <Link className="link" href={withNext('/login', next)}>Log in</Link></p>
   </form>;
 }
+/** Enter the code from the email, get a new one, or correct a mistyped address. */
+export function Confirm({ email, waiting, next }: { email: string; waiting: boolean; next: string }) {
+  const [to, setTo] = useState(email), [draft, setDraft] = useState<string | null>(null), [code, setCode] = useState(''), [sent, setSent] = useState(waiting);
+  const [busy, setBusy] = useState<string | null>(null), [error, setError] = useState<string | null>(null), [note, setNote] = useState<string | null>(null);
+  const run = async (what: string, f: () => Promise<unknown>) => { setBusy(what); setError(null); setNote(null); try { await f(); } catch (e) { setError(messageOf(e)); setBusy(null); } };
+  const send = (address: string) => run('send', async () => { await api('POST', '/confirm/send', { email: address }); setTo(address); setDraft(null); setCode(''); setSent(true); setNote('A new code is on its way. Older codes no longer work.'); setBusy(null); });
+  const logOut = () => run('out', async () => { await authClient.signOut(); location.assign(withNext('/login', next)); });
+  const messages = <>{error && <Notice kind="bad" icon="warn">{error}</Notice>}{note && <Notice kind="ok" icon="check">{note}</Notice>}</>;
+  if (draft !== null) return <form key="address" className="stack" style={{ '--gap': '18px' }} onSubmit={(e) => { e.preventDefault(); void send(draft.trim()); }}>
+    <Field label="Email address" type="email" autoComplete="email" inputMode="email" required autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} />
+    {messages}<Button type="submit" wide busy={busy === 'send'}>Send a code to this address</Button>
+    <p><button type="button" className="link" disabled={!!busy} onClick={() => { setDraft(null); setError(null); }}>Back</button></p>
+  </form>;
+  return <form key="code" className="stack" style={{ '--gap': '18px' }} onSubmit={(e) => { e.preventDefault(); if (sent) void run('check', async () => { await api('POST', '/confirm', { code }); location.assign(next); }); else void send(to); }}>
+    <p>{sent ? 'We sent a code with 6 digits to' : 'We will send a code with 6 digits to'} <b style={{ overflowWrap: 'anywhere' }}>{to}</b>. This way nobody else can get into your account.</p>
+    {sent && <Field label="Code from the email" inputMode="numeric" autoComplete="one-time-code" required maxLength={7} value={code} onChange={(e) => setCode(e.target.value.replace(/[^\d ]/g, ''))} />}
+    {messages}<Button type="submit" wide busy={busy === 'check' || (!sent && busy === 'send')}>{sent ? 'Confirm' : 'Send me a code'}</Button>
+    {sent && <p className="small muted">No email after a minute? Look in your spam folder, or check the address above.</p>}
+    <p className="row wrap" style={{ '--gap': '20px' }}>{sent && <button type="button" className="link" disabled={!!busy} onClick={() => send(to)}>Send a new code</button>}<button type="button" className="link" disabled={!!busy} onClick={() => { setDraft(to); setError(null); setNote(null); }}>Change the address</button><button type="button" className="link" disabled={!!busy} onClick={logOut}>Log out</button></p>
+  </form>;
+}
 export function LogIn({ next }: { next: string }) {
   const [v, set] = useState({ email: '', password: '' }), f = useAuthForm(() => authClient.signIn.email(v), () => location.assign(next));
   return <form className="stack" onSubmit={f.submit} style={{ '--gap': '18px' }}>
@@ -47,6 +69,6 @@ export function Forgot({ devMail }: { devMail: boolean }) {
 }
 export function Reset({ token }: { token: string }) {
   const [password, set] = useState(''), [done, setDone] = useState(false), f = useAuthForm(() => authClient.resetPassword({ newPassword: password, token }), () => setDone(true));
-  if (done) return <div className="stack"><Notice kind="ok" icon="check">Your password is changed. All other devices were signed out.</Notice><Link className="btn solid" href="/login">Log in</Link></div>;
+  if (done) return <div className="stack"><Notice kind="ok" icon="check">Your password is changed. All other devices were logged out.</Notice><Link className="btn solid" href="/login">Log in</Link></div>;
   return <form className="stack" onSubmit={f.submit} style={{ '--gap': '18px' }}><Field label="New password" type="password" autoComplete="new-password" required minLength={10} maxLength={200} hint="At least 10 characters" value={password} onChange={(e) => set(e.target.value)} />{f.error && <Notice kind="bad" icon="warn">{f.error} <Link className="link" href="/forgot">Get a new link</Link></Notice>}<Button type="submit" busy={f.busy} wide>Save new password</Button></form>;
 }

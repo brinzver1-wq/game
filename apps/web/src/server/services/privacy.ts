@@ -62,6 +62,7 @@ export async function sweep(now = Date.now()): Promise<Record<string, number>> {
   const guests = await d.select({ id: t.user.id }).from(t.user).where(and(eq(t.user.isAnonymous, true), lt(t.user.createdAt, before(RETENTION.guests)))).limit(200);
   for (const g of guests) await files.removeUser(g.id);
   if (guests.length) await d.delete(t.user).where(inArray(t.user.id, guests.map((g) => g.id)));
+  await d.delete(t.user).where(lt(t.user.confirmBy, new Date(now)));
   const handoffs = await d.delete(t.handoff).where(lt(t.handoff.createdAt, before(RETENTION.handoffs))).returning({ id: t.handoff.id });
   await d.delete(t.event).where(lt(t.event.createdAt, before(RETENTION.events))); await d.delete(t.devMail).where(lt(t.devMail.createdAt, before(RETENTION.devMail)));
   await d.delete(t.session).where(lt(t.session.expiresAt, new Date(now))); await d.delete(t.verification).where(lt(t.verification.expiresAt, new Date(now)));

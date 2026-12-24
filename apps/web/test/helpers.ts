@@ -1,7 +1,7 @@
 import { appApi, redeemLink } from '../src/server/api/app.ts';
 import { consoleApi } from '../src/server/api/console.ts';
 import { retailerApi, widgetEvents, widgetReturns, widgetSessions } from '../src/server/api/v1.ts';
-import { auth } from '../src/server/auth.ts';
+import { authHandler } from '../src/server/auth.ts';
 import { route } from '../src/server/http.ts';
 
 export const APP = 'http://localhost:3000', NORRVIK = 'http://localhost:4001', KIOSK = 'http://localhost:4002';
@@ -22,7 +22,7 @@ export class Browser {
   }
   app(method: string, path: string, body?: unknown) { return this.request((r) => appApi(r, undefined), method, `/api/app${path}`, body); }
   console(method: string, path: string, body?: unknown) { return this.request((r) => consoleApi(r, undefined), method, `/api/console${path}`, body); }
-  auth(path: string, body?: unknown) { return this.request(async (r) => (await auth()).handler(r), body === undefined ? 'GET' : 'POST', `/api/auth${path}`, body); }
+  auth(path: string, body?: unknown) { return this.request(authHandler, body === undefined ? 'GET' : 'POST', `/api/auth${path}`, body); }
   redeem(token: string) { return this.request((r) => route((q) => redeemLink(q))(r, undefined), 'POST', '/api/redeem', { token }); }
   async signUp(email: string, name = 'Test') { const r = await this.auth('/sign-up/email', { email, name, password: 'correct horse battery', adultConfirmedAt: new Date().toISOString() }); if (r.status !== 200) throw new Error(`sign-up: ${r.status} ${JSON.stringify(r.body)}`); return this; }
 }
