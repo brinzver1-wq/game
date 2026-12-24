@@ -122,9 +122,13 @@ The chosen piece appears first, the rest follows a few seconds later.
 3. **Simulation.** The pieces are sewn around the body and settle under gravity, layer by layer. Edges keep the length
    of the pattern, so a small size really is tight. Each layer only depends on the ones below it, so finished layers are
    kept for a while: another jacket size does not calculate the shirt and trousers again, with exactly the same result.
-4. **Result.** A compact 3D file with two extra values per point: how far the fabric is stretched and how far it is from
+4. **Order of the layers** (`cloth/layers.ts`, `cloth/sight.ts`). From the outside in, every garment is pulled just below
+   the one worn over it. Only a hood lies on top. Then the outfit is looked at from 48 directions, and cloth that nobody
+   can see is left out of the file.
+5. **Result.** A compact 3D file with two extra values per point: how far the fabric is stretched and how far it is from
    the skin. The viewer uses them for the fit map.
-5. **Colour and details** are painted in the browser, so changing the colour needs no new simulation.
+6. **Colour, details and hair** are drawn in the browser, so changing the colour needs no new simulation. Long hair falls
+   over the clothes, and hair above a hood ends at the hood.
 
 **Comparing** two pieces shows the same body twice in one picture, with one camera. It reuses the stored results, so pieces
 that were tried on before appear at once.
@@ -136,9 +140,9 @@ Measured on a 4-core cloud machine with one simulation thread, for 27 first outf
 
 | | Typical | Longest |
 |---|---|---|
-| The chosen piece alone | 2.2 s | 3.8 s |
-| The whole outfit | 5.1 s | 8.3 s |
-| Another size of the chosen piece in that outfit | 3.5 s | 5.0 s |
+| The chosen piece alone | 1.9 s | 2.8 s |
+| The whole outfit | 4.9 s | 9.2 s |
+| Another size of the chosen piece in that outfit | 3.2 s | 4.5 s |
 
 The same look on the same body is stored and not calculated again.
 

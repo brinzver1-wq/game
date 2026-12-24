@@ -17,7 +17,7 @@ import { DEMO_BODIES } from '../src/lib/demo-bodies.ts';
 
 type Piece = [id: string, colour: string, size?: string];
 export interface Shot { name: string; who: { input: BodyInput; avatar: object }; wear: Piece[]; w: number; h: number; yaw?: number; range?: [number, number]; fit?: boolean; outline?: boolean; tucked?: boolean }
-const { ida, theo, mara } = DEMO_BODIES, HERO = { w: 940, h: 1240, yaw: -0.3 }, CARD = { w: 620, h: 840, yaw: -0.25 }, SIZE = { w: 480, h: 640, yaw: -0.2, range: [62, 176] as [number, number] };
+const { ida, theo, mara } = DEMO_BODIES, HERO = { w: 940, h: 1240, yaw: -0.3 }, CARD = { w: 620, h: 840, yaw: -0.25, range: [-7, 193] as [number, number] }, SIZE = { w: 480, h: 640, yaw: -0.2, range: [62, 176] as [number, number] };
 const GUIDE = { input: { block: 'neutral' as const, heightCm: 172, weightKg: 66 }, avatar: { ...ida.avatar, hairStyle: 'crop' } };
 const SHOTS: Shot[] = [
   { name: 'look-1', who: ida, wear: [['nv-knit-mock', 'Oat'], ['nv-trouser-wide', 'Black'], ['nv-loafer', 'Black']], ...HERO, tucked: true },
@@ -26,7 +26,7 @@ const SHOTS: Shot[] = [
   { name: 'look-4', who: ida, wear: [['k66-hoodie-corner', 'Tomato'], ['k66-cargo-bay', 'Black'], ['k66-runner-66', 'Black']], ...HERO },
   { name: 'body-ida', who: ida, wear: [['nv-tee-everyday', 'Ecru'], ['nv-jean-straight', 'Mid blue'], ['nv-sneaker-court', 'White']], ...CARD },
   { name: 'body-theo', who: theo, wear: [['k66-hoodie-corner', 'Ash'], ['nv-chino-taper', 'Navy'], ['nv-sneaker-court', 'White']], ...CARD },
-  { name: 'body-mara', who: mara, wear: [['nv-knit-mock', 'Rust'], ['nv-jean-straight', 'Raw indigo'], ['nv-loafer', 'Oxblood']], ...CARD },
+  { name: 'body-mara', who: mara, wear: [['nv-knit-mock', 'Charcoal'], ['nv-jean-straight', 'Mid blue'], ['nv-loafer', 'Oxblood']], ...CARD },
   ...(['S', 'M', 'L', 'XL'] as const).flatMap((s): Shot[] => [false, true].map((fit) => ({ name: `size-${s.toLowerCase()}${fit ? '-fit' : ''}`, who: theo, wear: [['nv-tee-everyday', 'Moss', s], ['nv-chino-taper', 'Sand']], ...SIZE, fit }))),
   { name: 'pose-front', who: GUIDE, wear: [], w: 540, h: 960, outline: true }, { name: 'pose-right', who: GUIDE, wear: [], w: 540, h: 960, yaw: -Math.PI / 2, outline: true },
 ];
