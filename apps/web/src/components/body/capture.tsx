@@ -7,7 +7,7 @@ import { Icon } from '../icons.tsx';
 import { Button, Check, Notice } from '../ui.tsx';
 
 type View = 'front' | 'right';
-const VIEWS: Record<View, { title: string; text: string }> = { front: { title: 'From the front', text: 'Face the camera, arms slightly away from your body.' }, right: { title: 'From the side', text: 'Turn so your right side faces the camera, arms hanging down.' } };
+const VIEWS: Record<View, { title: string; text: string }> = { front: { title: 'From the front', text: 'Face the camera, arms slightly away from your body.' }, right: { title: 'From the side', text: 'Stay where you are and turn, so your right side faces the camera. Arms hanging down.' } };
 const beep = (ctx: AudioContext | null, high: boolean) => { if (!ctx) return; const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = high ? 1100 : 660; g.gain.setValueAtTime(0.12, ctx.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + (high ? 0.5 : 0.14)); o.connect(g).connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.6); };
 
 /**
@@ -23,13 +23,14 @@ export function Capture({ service, basics, consents, onDone, onMeasured }: { ser
   const open = async (v: View) => {
     setError(null);
     if (!navigator.mediaDevices?.getUserMedia) { setError('This browser cannot use the camera here. Choose photos from your device instead.'); return; }
-    try { stream.current ??= await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'user', width: { ideal: 1080 }, height: { ideal: 1920 } } }); audio.current ??= new AudioContext(); setView(v); requestAnimationFrame(() => { if (video.current) { video.current.srcObject = stream.current; void video.current.play(); } }); } catch { setError('The camera could not be opened. Allow camera access in your browser, or choose photos from your device.'); }
+    try { stream.current ??= await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'user', width: { ideal: 1080 }, height: { ideal: 1920 } } }); audio.current ??= new AudioContext(); setView(v); } catch { setError('The camera could not be opened. Allow camera access in your browser, or choose photos from your device.'); }
   };
+  const attach = (v: HTMLVideoElement | null) => { video.current = v; if (v && v.srcObject !== stream.current) { v.srcObject = stream.current; v.play().catch(() => {}); } };
   const shoot = (v: View) => {
     let left = 8; setCount(left); clearInterval(timer.current);
     timer.current = setInterval(() => {
       left--; setCount(left); beep(audio.current, left === 0); if (left > 0) return; clearInterval(timer.current); setCount(null);
-      const el = video.current; if (!el) return; const c = document.createElement('canvas'); c.width = el.videoWidth; c.height = el.videoHeight; c.getContext('2d')!.drawImage(el, 0, 0); c.toBlob((b) => { if (!b) return; keep(v, b); if (v === 'front' && !shots.right) setView('right'); else { stop(); setView(null); } }, 'image/jpeg', 0.92);
+      const el = video.current; if (!el?.videoWidth) { stop(); setView(null); setError('The camera sent no picture. Try again, or choose photos from your device.'); return; } const c = document.createElement('canvas'); c.width = el.videoWidth; c.height = el.videoHeight; c.getContext('2d')!.drawImage(el, 0, 0); c.toBlob((b) => { if (!b) return; keep(v, b); if (v === 'front' && !shots.right) { setView('right'); shoot('right'); } else { stop(); setView(null); } }, 'image/jpeg', 0.92);
     }, 1000);
   };
   const send = async () => {
@@ -43,7 +44,7 @@ export function Capture({ service, basics, consents, onDone, onMeasured }: { ser
   };
   if (phase === 'rehearsed') return <div className="stack"><Notice kind="warn"><b>Demo: your photos were not measured.</b> No body scan service is connected to this installation, so the pictures never left this device and are gone now. Use a tape measure instead.</Notice><Button onClick={onDone}>Enter measurements</Button></div>;
   if (phase !== 'capture') return <div className="stack" role="status"><p className="row"><span className="spin" />{phase === 'sending' ? 'Sending your two photos, encrypted' : `${service?.label} is measuring`}</p><p className="small muted">The photos are deleted from BODY ID as soon as the result is here.</p></div>;
-  if (view) return <div className="camera"><video ref={video} muted playsInline aria-label="Camera picture" /><img className="camera-guide" src={`/img/pose-${view}.webp`} alt="" /><div className="camera-text"><b>{VIEWS[view].title}</b><span>{count === null ? VIEWS[view].text : 'Step back until you fill the outline'}</span></div>{count !== null && <p className="camera-count" aria-live="assertive">{count}</p>}<div className="camera-bar"><Button kind="line" onClick={() => { stop(); setView(null); }}>Cancel</Button><Button icon="photo" disabled={count !== null} onClick={() => shoot(view)}>Start 8 second timer</Button></div></div>;
+  if (view) return <dialog ref={(d) => { if (d && !d.open) d.showModal(); }} className="camera" aria-label={`Photo ${VIEWS[view].title.toLowerCase()}`} onCancel={(e) => { e.preventDefault(); stop(); setView(null); }}><video ref={attach} muted playsInline aria-label="Camera picture" /><img className="camera-guide" src={`/img/pose-${view}.webp`} alt="" /><div className="camera-text"><b>{VIEWS[view].title}</b><span>{count === null || view === 'right' ? VIEWS[view].text : 'Step back until you fill the outline. The side photo follows by itself.'}</span></div>{count !== null && <p className="camera-count" aria-live="assertive">{count}</p>}<div className="camera-bar"><Button kind="line" onClick={() => { stop(); setView(null); }}>Cancel</Button><Button icon="photo" disabled={count !== null} onClick={() => shoot(view)}>Start 8 second timer</Button></div></dialog>;
   const both = shots.front && shots.right;
   return <div className="stack">
     {!service && <Notice kind="warn"><b>Demo: no body scan service is connected.</b> You can walk through the guided capture, but nothing will be measured. The pictures stay on this device.</Notice>}

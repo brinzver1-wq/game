@@ -6,7 +6,7 @@ import { db, t } from '../db/client.ts';
 import type { ConsentKind } from '../db/schema.ts';
 import { solver } from '../engine.ts';
 import { files } from '../storage.ts';
-import { bodyOf, bodyView, consents, deletePhotos, photoList, recordConsent, requireBody } from './profile.ts';
+import { bodyOf, bodyView, consents, deletePhotoResults, deletePhotos, photoList, recordConsent, requireBody } from './profile.ts';
 import { outfits, wardrobe } from './library.ts';
 
 /** Everything we hold about one person, in one readable file. */
@@ -55,7 +55,8 @@ export const RETENTION = { guests: 2 * DAY, handoffs: 30 * DAY, events: 400 * DA
 /** Runs every ten minutes. Deletes what has passed its retention period. */
 export async function sweep(now = Date.now()): Promise<Record<string, number>> {
   const d = await db(), before = (ms: number) => new Date(now - ms);
-  const scans = await d.delete(t.bodyScan).where(lt(t.bodyScan.expiresAt, new Date(now))).returning({ key: t.bodyScan.storageKey }); await Promise.all(scans.map((s) => files.remove(s.key)));
+  const scans = await d.delete(t.bodyScan).where(lt(t.bodyScan.expiresAt, new Date(now))).returning({ key: t.bodyScan.storageKey, view: t.bodyScan.view, userId: t.bodyScan.userId }); await Promise.all(scans.map((s) => files.remove(s.key)));
+  await deletePhotoResults(scans.filter((s) => s.view === 'tryon').map((s) => s.userId));
   const jobs = await d.delete(t.tryOnJob).where(or(and(ne(t.tryOnJob.status, 'completed'), lt(t.tryOnJob.createdAt, before(RETENTION.failedJobs))), lt(t.tryOnJob.createdAt, before(RETENTION.results)))).returning({ key: t.tryOnJob.resultKey }); await Promise.all(jobs.flatMap((j) => (j.key ? [files.remove(j.key)] : [])));
   const guests = await d.select({ id: t.user.id }).from(t.user).where(and(eq(t.user.isAnonymous, true), lt(t.user.createdAt, before(RETENTION.guests)))).limit(200);
   for (const g of guests) await files.removeUser(g.id);

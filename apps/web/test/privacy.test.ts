@@ -49,6 +49,11 @@ describe('body data', () => {
   it('the demo picture says that it is a demo', async () => {
     const tee = (await me.app('GET', '/products')).body.items[0], s = (await me.app('POST', '/tryons', { productId: tee.id })).body, j = (await me.app('POST', `/tryons/${s.id}/render`, { kind: 'photo' })).body; expect(j).toMatchObject({ demo: true, provider: 'mock-photo' });
     expect((await waitForJob(me, j.id)).status).toBe('completed'); const r = await me.app('GET', `/jobs/${j.id}/result`); expect(r.headers.get('content-type')).toBe('image/jpeg');
+    // A picture of someone goes when the photo goes: on deletion, on replacement and when the photo expires.
+    const made = async () => (await waitForJob(me, (await me.app('POST', `/tryons/${s.id}/render`, { kind: 'photo' })).body.id)).id, gone = async (job: string) => { expect((await me.app('GET', `/jobs/${job}/result`)).status).toBe(404); expect(filesOf(userId).filter((f) => f.includes('/result/'))).toHaveLength(0); };
+    await me.app('DELETE', '/photos/tryon'); await gone(j.id);
+    await me.app('PUT', '/photos/tryon', await picture()); const second = await made(); await me.app('PUT', '/photos/tryon', await picture(800, 1400)); await gone(second);
+    const third = await made(); await (await db()).update(t.bodyScan).set({ expiresAt: new Date(0) }).where(eq(t.bodyScan.userId, userId)); expect((await sweep()).scans).toBe(1); await gone(third); await me.app('PUT', '/photos/tryon', await picture());
   });
   it('withdrawing permission deletes the photos', async () => { await me.app('POST', '/consent', { kind: 'body-photos', granted: false }); expect((await me.app('GET', '/photos/tryon')).status).toBe(404); expect(filesOf(userId).filter((f) => f.includes('/scan/'))).toHaveLength(0); });
   it('can be exported completely', async () => {

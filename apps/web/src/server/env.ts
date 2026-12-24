@@ -2,7 +2,7 @@
 import 'server-only';
 import path from 'node:path';
 
-const root = process.env.BODYID_ROOT ?? path.resolve(process.cwd(), process.cwd().endsWith(path.join('apps', 'web')) ? '../..' : '.');
+const root = process.env.BODYID_ROOT ?? path.resolve(/* turbopackIgnore: true */ process.cwd(), process.cwd().endsWith(path.join('apps', 'web')) ? '../..' : '.');
 const production = process.env.NODE_ENV === 'production' && process.env.BODYID_ALLOW_DEV_SECRETS !== '1';
 
 function secret(name: string): string {

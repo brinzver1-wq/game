@@ -14,10 +14,10 @@ export default async function Page() {
   const kept: [string, string, string][] = [
     ['Account', 'Name, email address, a scrambled form of your password, the date you confirmed being an adult', 'Until you delete the account'],
     ['Body', 'Height, weight, tape measurements, the 3D shape made from them, skin, hair and eye colour', 'Until you delete your body'],
-    ['Photos of you', 'Only if you add them. Stored encrypted', 'At most 30 days'],
-    ['Try-ons', 'Products, sizes and colours you opened, finished 3D results and pictures', `Results ${days(RETENTION.results)}, the list until you delete the account`],
+    ['Photos of you', 'Only if you add them. Stored encrypted, together with the pictures made from them', 'At most 30 days. Deleting a photo also deletes its pictures'],
+    ['Try-ons', 'Products, sizes and colours you opened, finished 3D results', `Results ${days(RETENTION.results)}, the list until you delete the account`],
     ['Looks and wardrobe', 'What you saved and the products you added', 'Until you delete them'],
-    ['Shop visits', 'Which button was pressed and whether you went back to the shop. Not linked to your name', days(RETENTION.events)],
+    ['Shop visits', 'Which button was pressed and whether you went back to the shop', `Linked to your account for ${days(RETENTION.handoffs)} at most, then only counted for ${days(RETENTION.events)}`],
     ['Demo without an account', 'Everything above', days(RETENTION.guests)],
   ];
   return <div className="plain"><header className="welcome-top"><Link href="/" aria-label="BODY ID start page"><Wordmark /></Link></header>

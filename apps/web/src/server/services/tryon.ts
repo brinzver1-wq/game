@@ -157,6 +157,7 @@ async function poll(j: Job): Promise<Job> {
   if (s.status === 'completed' && s.result) {
     const key = userKey(j.userId, 'result', j.id); await files.put(key, s.result.data);
     const done = await set({ status: 'completed', progress: 1, resultKey: key, resultMime: s.result.mime, ms: s.ms ?? Date.now() - j.createdAt.getTime() });
+    if (done.resultKey !== key) { await files.remove(key); throw notFound('This try-on job'); } // the body or photo was deleted while this was being made
     const session = j.sessionId && (await d.query.tryOnSession.findFirst({ where: eq(t.tryOnSession.id, j.sessionId) })); if (session) await markCompleted(session);
     return done;
   }

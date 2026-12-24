@@ -94,7 +94,7 @@ export async function savePhoto(userId: string, view: PhotoView, raw: Uint8Array
   await files.put(key, p.data);
   const [old] = await d.select().from(t.bodyScan).where(and(eq(t.bodyScan.userId, userId), eq(t.bodyScan.view, view)));
   await d.insert(t.bodyScan).values({ id: id('scn'), userId, view, storageKey: key, mime: 'image/jpeg', expiresAt }).onConflictDoUpdate({ target: [t.bodyScan.userId, t.bodyScan.view], set: { storageKey: key, expiresAt, createdAt: new Date() } });
-  if (old) await files.remove(old.storageKey);
+  if (old) { await files.remove(old.storageKey); if (view === 'tryon') await deletePhotoResults([userId]); }
 }
 export async function photo(userId: string, view: PhotoView): Promise<{ data: Uint8Array; mime: string } | null> {
   const s = await (await db()).query.bodyScan.findFirst({ where: and(eq(t.bodyScan.userId, userId), eq(t.bodyScan.view, view)) });
@@ -107,6 +107,13 @@ export async function photoList(userId: string) {
 export async function deletePhotos(userId: string, views: readonly PhotoView[] = VIEWS): Promise<void> {
   const gone = await (await db()).delete(t.bodyScan).where(and(eq(t.bodyScan.userId, userId), inArray(t.bodyScan.view, [...views]))).returning();
   await Promise.all(gone.map((s) => files.remove(s.storageKey)));
+  if (views.includes('tryon')) await deletePhotoResults([userId]);
+}
+/** A picture made from a photo shows the same person, so it never outlives the photo. */
+export async function deletePhotoResults(userIds: string[]): Promise<number> {
+  if (!userIds.length) return 0;
+  const gone = await (await db()).delete(t.tryOnJob).where(and(inArray(t.tryOnJob.userId, userIds), eq(t.tryOnJob.kind, 'photo'))).returning({ key: t.tryOnJob.resultKey });
+  await Promise.all(gone.flatMap((j) => (j.key ? [files.remove(j.key)] : []))); return gone.length;
 }
 /** Sends the two scan photos to the configured service, then deletes them whatever the outcome. */
 export async function measureFromPhotos(userId: string, basics: z.infer<typeof bodyInput>) {

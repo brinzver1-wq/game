@@ -73,7 +73,7 @@ export function TryOn({ initial, me: first, owned }: { initial: SessionView; me:
     <main id="main" className="try-panel">
       {error && <Notice kind="bad" icon="warn"><p>{error}</p><Button small kind="line" style={{ marginTop: 8 }} onClick={() => setRetry(retry + 1)}>Try again</Button></Notice>}
       {!seen && <Notice>{p.categoryLabel}s cannot be put on the 3D body yet. You can still build an outfit around it; it is shown as a picture.</Notice>}
-      {mode === 'photo' ? <PhotoPanel me={me} setMe={setMe} job={photoJob} busy={photoBusy} error={photoError} onCreate={photo} canUse={p.wearable && p.slot !== 'shoes'} next={`/try/${s.id}`} /> : <>
+      {mode === 'photo' ? <PhotoPanel me={me} setMe={setMe} job={photoJob} busy={photoBusy} error={photoError} onCreate={photo} onGone={() => setPhotoJob(null)} canUse={p.wearable && p.slot !== 'shoes'} next={`/try/${s.id}`} /> : <>
         <section id="main-piece" className="stack" style={{ '--gap': '18px' }}>
           <div className="row" style={{ alignItems: 'start', '--gap': '14px' }}><Thumb src={pictureOf(main)} hex={colourOf(main).hex} size={68} /><div><p className="small muted">{p.brand}{s.store?.demo && <> <span className="tag">Demo shop</span></>}{p.manual && <> <span className="tag">Added by you</span></>}</p><h1 className="try-name">{p.name}</h1><p className="num strong">{money(p.price)}</p></div></div>
           <PieceControls item={main} canTuck={p.slot === 'top' && p.tuckable && hasBottom} onChange={(c) => edit(main.productId, c)} />
