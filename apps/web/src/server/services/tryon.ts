@@ -1,6 +1,6 @@
 /** Try-on sessions: which pieces are worn in which size, how they fit, and the rendering jobs behind them. */
 import 'server-only';
-import { CATEGORY, cutFor, fitReport, type FitReport, type GarmentInput, type ShoeSpec } from '@bodyid/engine';
+import { CATEGORY, cutFor, type GarmentInput, type ShoeSpec } from '@bodyid/engine';
 import { and, desc, eq, gt, inArray, isNull, lt } from 'drizzle-orm';
 import { z } from 'zod';
 import { id, sha256 } from '../crypto.ts';
@@ -12,38 +12,18 @@ import { productImage } from '../images.ts';
 import { providerById, providerFor, type TryOnItem } from '../providers/index.ts';
 import { files, userKey } from '../storage.ts';
 import type { Handoff } from './handoff.ts';
-import { colourOf, productFor, productsFor, shopperView } from './products.ts';
+import { itemViews, settle, slotOf, startSize, type Products } from './pieces.ts';
+import { colourOf, productFor, productsFor } from './products.ts';
 import { consents, photo, requireBody, type BodyProfile } from './profile.ts';
 import { track } from './retailers.ts';
+import { completeLook } from './styling.ts';
 
-type Products = Awaited<ReturnType<typeof productsFor>>;
-type Joined = Products extends Map<string, infer V> ? V : never;
 export type Session = typeof t.tryOnSession.$inferSelect;
 export type Job = typeof t.tryOnJob.$inferSelect;
 
 export const itemInput = z.object({ productId: z.string().max(60), colour: z.string().max(60).nullish(), size: z.string().max(20).nullish(), source: z.enum(['selected', 'suggested', 'owned']).default('suggested'), tucked: z.boolean().optional() });
 export const itemsInput = z.array(itemInput).min(1).max(8);
 
-export const reportFor = (p: Joined, body: BodyProfile): FitReport | null => (CATEGORY[p.category].tryOn === 'drape' ? fitReport(fitProduct(p), { measurements: body.measurements }, body.fitPreference) : null);
-/** Feet are not part of the body profile. Without a usual size, EU shoes start near the average for this height; the app says that this is only a starting point. */
-function shoeSize(p: Joined, body: BodyProfile): string | undefined {
-  const usual = p.sizes.find((s) => s.label === body.usualSizes.shoes); if (usual) return usual.label;
-  const eu = p.sizes.map((s) => Number(s.label)); if (!eu.length || !eu.every((n) => n >= 33 && n <= 52)) return undefined;
-  const guess = (body.input.heightCm * (body.input.block === 'male' ? 0.152 : 0.147) + 1.5) * 1.5; return p.sizes[eu.reduce((best, n, i) => (Math.abs(n - guess) < Math.abs(eu[best] - guess) ? i : best), 0)].label;
-}
-/** The size we start with: what was asked for, else the best fit, else the first one in the list. */
-export const startSize = (p: Joined, body: BodyProfile, wanted?: string | null): string | null => p.sizes.find((s) => s.label === wanted)?.label ?? (p.category === 'shoes' ? shoeSize(p, body) : reportFor(p, body)?.recommended) ?? p.sizes[0]?.label ?? null;
-
-const slotOf = (p: Joined) => CATEGORY[p.category].slot;
-/** One piece per place on the body. A dress takes the place of a top and a bottom. Later pieces win, the selected one always stays. */
-export function settle(items: LookItem[], products: Products): LookItem[] {
-  const out: LookItem[] = [], ordered = [...items].sort((a, b) => Number(b.source === 'selected') - Number(a.source === 'selected'));
-  const clash = (a: string, b: string) => a === b || (a === 'dress' && (b === 'top' || b === 'bottom')) || (b === 'dress' && (a === 'top' || a === 'bottom'));
-  const first = ordered[0]?.source === 'selected' ? ordered.shift()! : null;
-  if (first) out.push(first);
-  for (const i of ordered.reverse()) { const s = slotOf(products.get(i.productId)!); if (s === 'accessory' ? out.some((o) => o.productId === i.productId) : out.some((o) => clash(s, slotOf(products.get(o.productId)!)))) continue; out.push(i); }
-  return out;
-}
 async function resolve(userId: string, wanted: z.infer<typeof itemsInput>, body: BodyProfile): Promise<{ items: LookItem[]; products: Products }> {
   const products = await productsFor(userId, wanted.map((i) => i.productId));
   const items = wanted.map((i): LookItem => {
@@ -57,7 +37,8 @@ async function resolve(userId: string, wanted: z.infer<typeof itemsInput>, body:
 async function touchStore(userId: string, retailerId: string) {
   await (await db()).insert(t.connectedStore).values({ id: id('cst'), userId, retailerId }).onConflictDoUpdate({ target: [t.connectedStore.userId, t.connectedStore.retailerId], set: { lastUsedAt: new Date() } });
 }
-export async function startSession(userId: string, from: { productId: string; colour?: string | null; size?: string | null } | { handoff: Handoff }): Promise<Session> {
+/** A new try-on opens with a complete look around the chosen piece, so that it never hangs on a half-dressed body. `like` keeps the rest of another try-on. */
+export async function startSession(userId: string, from: { productId: string; colour?: string | null; size?: string | null; like?: string | null } | { handoff: Handoff }): Promise<Session> {
   const body = await requireBody(userId), d = await db(), h = 'handoff' in from ? from.handoff : null, want = 'handoff' in from ? from.handoff : from;
   if (h) {
     const known = await d.query.tryOnSession.findFirst({ where: eq(t.tryOnSession.handoffId, h.id) });
@@ -65,9 +46,10 @@ export async function startSession(userId: string, from: { productId: string; co
   }
   const p = h ? (await productsFor(userId, [h.productId])).get(h.productId) : await productFor(userId, want.productId);
   if (!p) throw notFound('This product');
-  const { items } = await resolve(userId, [{ productId: p.id, colour: want.colour, size: want.size, source: 'selected' }], body);
-  const [s] = await d.insert(t.tryOnSession).values({ id: id('try'), userId, productId: p.id, retailerId: p.retailerId, handoffId: h?.id ?? null, returnUrl: h?.returnUrl ?? p.url, items }).returning();
   if (p.retailerId) await touchStore(userId, p.retailerId);
+  const { items: [main] } = await resolve(userId, [{ productId: p.id, colour: want.colour, size: want.size, source: 'selected' }], body), like = 'like' in from && from.like ? await sessionFor(userId, from.like) : null;
+  const rest = like ? like.items.filter((i) => i.source !== 'selected' && i.productId !== p.id) : await completeLook(userId, p, main, body), { items } = await resolve(userId, [main, ...rest], body);
+  const [s] = await d.insert(t.tryOnSession).values({ id: id('try'), userId, productId: p.id, retailerId: p.retailerId, handoffId: h?.id ?? null, returnUrl: h?.returnUrl ?? p.url, items }).returning();
   return s;
 }
 export async function sessionFor(userId: string, sessionId: string): Promise<Session> {
@@ -80,11 +62,6 @@ export async function changeItems(userId: string, sessionId: string, wanted: z.i
   const [n] = await (await db()).update(t.tryOnSession).set({ items }).where(eq(t.tryOnSession.id, s.id)).returning(); return n;
 }
 
-export async function itemViews(userId: string, items: LookItem[], body: BodyProfile | null) {
-  const products = await productsFor(userId, items.map((i) => i.productId));
-  return items.flatMap((i) => { const p = products.get(i.productId); return p ? [{ ...i, product: shopperView(p), report: body && reportFor(p, body) }] : []; });
-}
-export type ItemView = Awaited<ReturnType<typeof itemViews>>[number];
 export async function sessionView(userId: string, s: Session) {
   const d = await db(), body = await requireBody(userId), items = await itemViews(userId, s.items, body);
   const store = s.retailerId ? await d.query.retailer.findFirst({ where: eq(t.retailer.id, s.retailerId), columns: { id: true, name: true, demo: true, accent: true } }) : null;
@@ -125,13 +102,14 @@ export function garmentsFor(items: LookItem[], products: Products): { garments: 
   return { garments: garments.sort((a, b) => a.layer - b.layer), shoes };
 }
 
-const RENDER_VERSION = 1; // raise when the engine changes in a way that makes old results wrong
-/** `again` asks for a new picture although there is one already. AI pictures differ each time, the 3D result does not. */
-export async function startRender(userId: string, s: Session, kind: '3d' | 'photo', again = false): Promise<Job> {
-  limit(`render:${userId}`, 40, 60);
-  const d = await db(), body = await requireBody(userId), products = await productsFor(userId, s.items.map((i) => i.productId)), provider = providerFor(kind);
-  const items: TryOnItem[] = s.items.map((i) => { const p = products.get(i.productId); if (!p) throw notFound('One of these products'); return { product: p, colour: colourOf(p, i.colour), size: i.size, tucked: !!i.tucked }; });
-  const { garments, shoes } = garmentsFor(s.items, products), main = items.find((i) => i.product.id === s.productId) ?? items[0];
+const RENDER_VERSION = 2; // raise when the engine changes in a way that makes old results wrong
+/** `only` leaves out everything except the chosen piece. `again` asks for a new picture although there is one already: AI pictures differ each time, the 3D result does not. */
+export async function startRender(userId: string, s: Session, kind: '3d' | 'photo', { only = false, again = false }: { only?: boolean; again?: boolean } = {}): Promise<Job> {
+  limit(`render:${userId}`, 60, 60);
+  const alone = s.items.filter((i) => i.source === 'selected'), worn = only && alone.length ? alone : s.items;
+  const d = await db(), body = await requireBody(userId), products = await productsFor(userId, worn.map((i) => i.productId)), provider = providerFor(kind);
+  const items: TryOnItem[] = worn.map((i) => { const p = products.get(i.productId); if (!p) throw notFound('One of these products'); return { product: p, colour: colourOf(p, i.colour), size: i.size, tucked: !!i.tucked }; });
+  const { garments, shoes } = garmentsFor(worn, products), main = items.find((i) => i.product.id === s.productId) ?? items[0];
   if (kind === '3d' && !garments.length && !shoes) throw new ApiError(422, 'not_wearable', `${CATEGORY[main.product.category].label} cannot be shown on the 3D body yet.`);
   let me: Awaited<ReturnType<typeof photo>> = null;
   if (kind === 'photo') {
@@ -143,11 +121,12 @@ export async function startRender(userId: string, s: Session, kind: '3d' | 'phot
   const known = await d.query.tryOnJob.findFirst({ where: and(eq(t.tryOnJob.userId, userId), eq(t.tryOnJob.cacheKey, cacheKey), inArray(t.tryOnJob.status, ['queued', 'processing', 'completed']), gt(t.tryOnJob.createdAt, new Date(Date.now() - 80 * 86_400_000))), orderBy: [desc(t.tryOnJob.createdAt)] });
   if (known && !(again && kind === 'photo' && known.status === 'completed') && (known.status === 'completed' || known.updatedAt.getTime() > Date.now() - 120_000)) { if (known.status === 'completed') await markCompleted(s); return known; }
   // Someone flicking through sizes should not have to wait for sizes they already skipped.
-  for (const old of await d.query.tryOnJob.findMany({ where: and(eq(t.tryOnJob.sessionId, s.id), eq(t.tryOnJob.kind, kind), eq(t.tryOnJob.status, 'queued')) })) if (old.externalId && providerById(old.provider)?.cancelJob?.(old.externalId)) await d.delete(t.tryOnJob).where(eq(t.tryOnJob.id, old.id));
+  const now = [alone, s.items].map((i) => JSON.stringify(i));
+  for (const old of await d.query.tryOnJob.findMany({ where: and(eq(t.tryOnJob.sessionId, s.id), eq(t.tryOnJob.kind, kind), eq(t.tryOnJob.status, 'queued')) })) if (!now.includes(JSON.stringify(old.items)) && old.externalId && providerById(old.provider)?.cancelJob?.(old.externalId)) await d.delete(t.tryOnJob).where(eq(t.tryOnJob.id, old.id));
   const picture = me ? await productImage(userId, main.product, main.colour) : undefined;
   if (kind === 'photo' && !picture && !provider.demo) throw new ApiError(422, 'no_product_picture', 'There is no usable picture of this product, and the photo service needs one. The 3D body works without it.');
   const { jobId } = await provider.generateTryOn({ body: { shape: body.shape, version: body.version }, items: kind === 'photo' ? [main] : items, garments, shoes, ...(me && { photo: me, productImage: picture }) }).catch((e) => { console.error('[try-on]', provider.id, e instanceof Error ? e.message : e); throw new ApiError(502, 'provider_failed', 'The try-on service did not accept this request. Please try again.'); });
-  const [j] = await d.insert(t.tryOnJob).values({ id: id('job'), userId, sessionId: s.id, provider: provider.id, kind, demo: provider.demo, cacheKey, items: s.items, externalId: jobId }).returning(); return j;
+  const [j] = await d.insert(t.tryOnJob).values({ id: id('job'), userId, sessionId: s.id, provider: provider.id, kind, demo: provider.demo, cacheKey, items: worn, externalId: jobId }).returning(); return j;
 }
 async function markCompleted(s: { handoffId: string | null; retailerId: string | null; productId: string }) {
   if (!s.handoffId || !s.retailerId) return;

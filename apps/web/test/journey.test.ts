@@ -28,9 +28,9 @@ describe('main journey', () => {
     expect((await me.app('POST', '/handoff')).status).toBe(410);
   });
 
-  it('opens with the right product, colour and a recommended size', async () => {
+  it('opens with the right product, colour and a recommended size, as part of a complete look', async () => {
     const { body: s } = await me.app('GET', `/tryons/${sessionId}`);
-    expect(s.items).toHaveLength(1); expect(s.items[0]).toMatchObject({ colour: 'Ink', size: 'M', source: 'selected' }); expect(s.store.name).toBe('Norrvik');
+    expect(s.items[0]).toMatchObject({ colour: 'Ink', size: 'M', source: 'selected' }); expect(s.items.slice(1).map((i: { source: string }) => i.source)).toEqual(['suggested', 'suggested']); expect(s.store.name).toBe('Norrvik');
     expect(s.items[0].report).toMatchObject({ recommended: 'M', basis: 'garment' });
   });
 

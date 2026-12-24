@@ -9,13 +9,15 @@ import { db, t } from '../db/client.ts';
 import { ApiError, notFound } from '../http.ts';
 import { mainColour, ownImageKey } from '../images.ts';
 import { files, userKey } from '../storage.ts';
+import { itemViews } from './pieces.ts';
 import { colourOf, openShop, productFor, productsFor, shopperView, sizeRow, toRow, webUrl } from './products.ts';
 import { bodyOf, cleanPhoto, requireBody } from './profile.ts';
 import { track } from './retailers.ts';
-import { itemViews, sessionFor, type Session } from './tryon.ts';
+import { sessionFor, type Session } from './tryon.ts';
 
 // ------------------------------------------------------------------ saved outfits
-export const saveOutfitInput = z.object({ sessionId: z.string().max(60), name: z.string().trim().min(1).max(60), thumb: z.string().max(1_400_000).regex(/^data:image\/(png|jpeg|webp);base64,/).nullish() });
+/** `only` saves the chosen piece without the rest, for people who switched the outfit off. */
+export const saveOutfitInput = z.object({ sessionId: z.string().max(60), only: z.boolean().optional(), name: z.string().trim().min(1).max(60), thumb: z.string().max(1_400_000).regex(/^data:image\/(png|jpeg|webp);base64,/).nullish() });
 export async function saveOutfit(userId: string, v: z.infer<typeof saveOutfitInput>) {
   const d = await db(), s = await sessionFor(userId, v.sessionId), body = await requireBody(userId), outfitId = id('fit');
   const [{ n }] = await d.select({ n: count() }).from(t.savedOutfit).where(eq(t.savedOutfit.userId, userId)); if (n >= 300) throw new ApiError(409, 'too_many', 'You have 300 saved looks. Delete a few to make room.');
@@ -25,7 +27,7 @@ export async function saveOutfit(userId: string, v: z.infer<typeof saveOutfitInp
     if (img) { thumbKey = userKey(userId, 'thumb', outfitId); await files.put(thumbKey, img); }
   }
   const job = await d.query.tryOnJob.findFirst({ where: and(eq(t.tryOnJob.sessionId, s.id), eq(t.tryOnJob.status, 'completed'), eq(t.tryOnJob.kind, '3d')), orderBy: [desc(t.tryOnJob.createdAt)], columns: { id: true } });
-  const [o] = await d.insert(t.savedOutfit).values({ id: outfitId, userId, sessionId: s.id, name: v.name, items: s.items, bodyVersion: body.version, jobId: job?.id ?? null, thumbKey, returnUrl: s.returnUrl }).returning();
+  const [o] = await d.insert(t.savedOutfit).values({ id: outfitId, userId, sessionId: s.id, name: v.name, items: v.only ? s.items.filter((i) => i.source === 'selected') : s.items, bodyVersion: body.version, jobId: job?.id ?? null, thumbKey, returnUrl: s.returnUrl }).returning();
   if (s.retailerId) await track(s.retailerId, 'outfit_saved', { productId: s.productId, handoffId: s.handoffId });
   return outfitView(userId, o);
 }

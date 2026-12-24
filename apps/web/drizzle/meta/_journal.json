@@ -22,6 +22,13 @@
       "when": 1798111597355,
       "tag": "0002_confirm",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798116152089,
+      "tag": "0003_department",
+      "breakpoints": true
     }
   ]
 }

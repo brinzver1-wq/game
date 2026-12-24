@@ -1,6 +1,6 @@
 /** The catalogue: products sent by retailers and products a shopper typed in. Both use the same shape. */
 import 'server-only';
-import { CATEGORIES, CATEGORY, DETAILS, FABRICS, FITS, GARMENT_KEYS, MEASURES, SEASONS, STYLES, type FabricName, type GarmentKey, type GarmentLook } from '@bodyid/engine';
+import { CATEGORIES, CATEGORY, DEPARTMENTS, DETAILS, FABRICS, FITS, GARMENT_KEYS, MEASURES, SEASONS, STYLES, type FabricName, type GarmentKey, type GarmentLook } from '@bodyid/engine';
 import { and, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { id } from '../crypto.ts';
@@ -53,6 +53,7 @@ export const productInput = z.object({
   colours: z.array(colour).min(1).max(40).refine(...unique<{ name: string }>((c) => c.name.toLowerCase(), 'colour names')),
   sizes: z.array(sizeRow).min(1).max(40).refine(...unique<{ label: string }>((s) => s.label.toLowerCase(), 'size labels')),
   fit: z.enum(FITS).default('regular'),
+  department: z.enum(DEPARTMENTS).optional(),
   fabric: z.enum(FABRIC_NAMES).optional(),
   stretchPct: z.number().min(0).max(40).optional(),
   construction: construction.default({}),
@@ -75,7 +76,7 @@ export const toRow = (p: ProductInput) => {
   const fabric = p.fabric ?? FABRIC_FOR[p.category];
   return {
     externalId: p.id, name: p.name, brand: p.brand, category: p.category, description: p.description, url: p.url, priceCents: p.price ? Math.round(p.price.amount * 100) : null, currency: p.price?.currency ?? 'EUR', model3d: p.model3d ?? null,
-    images: p.images, colours: p.colours as ProductColour[], sizes: p.sizes, fit: p.fit, fabric, stretchPct: p.stretchPct ?? STRETCH[fabric] ?? 2, construction: p.construction, look: p.look, styles: p.styles, seasons: p.seasons, formality: p.formality, active: p.active,
+    images: p.images, colours: p.colours as ProductColour[], sizes: p.sizes, fit: p.fit, department: p.department ?? null, fabric, stretchPct: p.stretchPct ?? STRETCH[fabric] ?? 2, construction: p.construction, look: p.look, styles: p.styles, seasons: p.seasons, formality: p.formality, active: p.active,
   };
 };
 
@@ -101,7 +102,7 @@ export async function deactivateProduct(retailerId: string, externalId: string):
 /** What a retailer gets back about its own products. */
 export const retailerView = (p: ProductRow) => ({
   id: p.externalId, name: p.name, brand: p.brand, category: p.category, description: p.description, url: p.url, price: p.priceCents === null ? null : { amount: p.priceCents / 100, currency: p.currency }, images: p.images, model3d: p.model3d, colours: p.colours, sizes: p.sizes,
-  fit: p.fit, fabric: p.fabric, stretchPct: p.stretchPct, construction: p.construction, look: p.look, styles: p.styles, seasons: p.seasons, formality: p.formality, active: p.active, updatedAt: p.updatedAt,
+  fit: p.fit, department: p.department, fabric: p.fabric, stretchPct: p.stretchPct, construction: p.construction, look: p.look, styles: p.styles, seasons: p.seasons, formality: p.formality, active: p.active, updatedAt: p.updatedAt,
 });
 
 type Joined = ProductRow & { retailer: { id: string; name: string; slug: string; demo: boolean; accent: string } | null };
@@ -138,12 +139,14 @@ export const colourOf = (p: ProductRow, name: string | null | undefined): Produc
 const USUAL_DETAILS: Partial<Record<ProductRow['category'], GarmentLook['details']>> = { jeans: ['jeans'], shirt: ['placket', 'buttons'], trousers: ['slant-pockets', 'back-welts'], shorts: ['slant-pockets'], hoodie: ['kangaroo', 'drawstring'], jacket: ['zip', 'welt-pockets'], coat: ['buttons', 'flap-pockets'] };
 export const lookOf = (p: ProductRow, c: ProductColour): GarmentLook => { const l = { ...p.look, ...c.look, colour: c.hex }; return l.details?.length || l.photo ? l : { ...l, details: USUAL_DETAILS[p.category] ?? [] }; };
 
+/** A top that is thin and long enough to be tucked in. */
+export const canTuck = (p: ProductRow) => p.construction.tuckable ?? p.category === 'shirt';
 /** What the app needs to show and paint a product. Shared by every screen. */
 export const shopperView = (p: Joined) => ({
   id: p.id, name: p.name, brand: p.brand, category: p.category, categoryLabel: CATEGORY[p.category].label, slot: CATEGORY[p.category].slot, wearable: CATEGORY[p.category].tryOn !== 'none',
   description: p.description, url: p.url, price: p.priceCents === null ? null : { amount: p.priceCents / 100, currency: p.currency }, image: p.images[0] ?? null,
   colours: p.colours.map((c) => ({ name: c.name, hex: c.hex, image: c.image ?? null, look: lookOf(p, c), shoe: c.shoe ?? null })),
-  sizes: p.sizes.map((s) => s.label), fit: p.fit, fabric: p.fabric, tuckable: p.construction.tuckable ?? p.category === 'shirt', styles: p.styles, seasons: p.seasons,
+  sizes: p.sizes.map((s) => s.label), fit: p.fit, fabric: p.fabric, tuckable: canTuck(p), styles: p.styles, seasons: p.seasons,
   store: p.retailer ? { id: p.retailer.id, name: p.retailer.name, demo: p.retailer.demo, accent: p.retailer.accent } : null, manual: !p.retailerId,
 });
 export type ShopperProduct = ReturnType<typeof shopperView>;

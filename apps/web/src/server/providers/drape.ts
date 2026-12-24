@@ -7,16 +7,19 @@ import type { DrapeMessage, DrapeTask } from '../worker/drape-worker.ts';
 import type { ProviderStatus, TryOnInput, TryOnProvider } from './types.ts';
 
 type Job = ProviderStatus & { task: DrapeTask; at: number };
-interface Slot { worker: Worker; job: string | null }
+interface Slot { worker: Worker; job: string | null; /** What it worked on last: body and pieces of each task. */ recent: string[][] }
 interface State { jobs: Map<string, Job>; queue: string[]; slots: Slot[] }
 const store = globalThis as typeof globalThis & { __bodyidDrape?: State };
 const state = (): State => (store.__bodyidDrape ??= { jobs: new Map(), queue: [], slots: [] });
 
+/** Threads keep the garments they calculated last. The one that knows most pieces of a look needs the least time for it. */
+const signature = (t: DrapeTask) => t.items.map((i) => `${i.id} ${JSON.stringify(t.shape)}`);
+const knows = (s: Slot, sig: string[]) => Math.max(0, ...s.recent.map((r) => r.filter((k) => sig.includes(k)).length));
 function spawn(): Slot {
   const file = path.join(env.root, 'apps', 'web', 'src', 'server', 'worker', 'drape-worker.ts');
   // Node runs this file directly. Loading the class this way keeps the bundler from trying to package the worker.
   const Thread = process.getBuiltinModule('node:worker_threads').Worker;
-  const slot: Slot = { worker: new Thread(file, { workerData: { asset: path.join(env.engineDir, 'assets', 'body.bin') } }), job: null };
+  const slot: Slot = { worker: new Thread(file, { workerData: { asset: path.join(env.engineDir, 'assets', 'body.bin') } }), job: null, recent: [] };
   slot.worker.unref();
   slot.worker.on('message', (m: DrapeMessage) => {
     const s = state(), j = s.jobs.get(m.id);
@@ -31,12 +34,12 @@ function spawn(): Slot {
 function pump() {
   const s = state();
   while (s.queue.length) {
-    let slot = s.slots.find((x) => !x.job);
+    const j = s.jobs.get(s.queue[0]); if (!j) { s.queue.shift(); continue; }
+    const sig = signature(j.task), free = s.slots.filter((x) => !x.job);
+    let slot = free.sort((a, b) => knows(b, sig) - knows(a, sig))[0];
     if (!slot && s.slots.length < env.workers) { slot = spawn(); s.slots.push(slot); }
     if (!slot) return;
-    const next = s.queue.shift()!, j = s.jobs.get(next);
-    if (!j) continue;
-    slot.job = next; j.status = 'processing'; slot.worker.postMessage(j.task);
+    slot.job = s.queue.shift()!; slot.recent = [sig, ...slot.recent].slice(0, 8); j.status = 'processing'; slot.worker.postMessage(j.task);
   }
 }
 

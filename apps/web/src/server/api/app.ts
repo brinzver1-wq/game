@@ -17,6 +17,7 @@ import { browse, productFor, shopperView } from '../services/products.ts';
 import * as body from '../services/profile.ts';
 import { changeAddress, confirmCode, sendCode } from '../services/confirm.ts';
 import { recommend, stylingInput } from '../services/styling.ts';
+import { reportFor } from '../services/pieces.ts';
 import * as tryon from '../services/tryon.ts';
 import { fileResponse, router } from './router.ts';
 
@@ -35,7 +36,7 @@ export async function appState(user: CurrentUser) {
 export type AppState = Awaited<ReturnType<typeof appState>>;
 
 /** Products with the size that fits this person best. Plain arithmetic, so it is cheap enough for whole lists. */
-export const productCards = (list: Awaited<ReturnType<typeof browse>>, b: body.BodyProfile | null) => list.map((p) => ({ ...shopperView(p), best: b ? tryon.reportFor(p, b)?.recommended ?? null : null }));
+export const productCards = (list: Awaited<ReturnType<typeof browse>>, b: body.BodyProfile | null) => list.map((p) => ({ ...shopperView(p), best: b ? reportFor(p, b)?.recommended ?? null : null }));
 export type ProductCard = ReturnType<typeof productCards>[number];
 
 const notGuest = async (u: CurrentUser) => { const [r] = await (await db()).select({ g: t.user.isAnonymous }).from(t.user).where(eq(t.user.id, u.id)); if (r?.g) throw new ApiError(403, 'guest', 'Create an account to do this. The demo does not store personal data.'); };
@@ -86,11 +87,11 @@ export const appApi = router<CurrentUser>('/api/app', requireUser, {
 
   // trying on
   'GET /tryons': async (req, _p, u) => { const at = new URL(req.url).searchParams.get('before'), before = at ? new Date(at) : undefined; if (before && Number.isNaN(before.getTime())) throw new ApiError(400, 'invalid_input', 'This is not a date.'); return json(await tryon.triedOn(u.id, before)); },
-  'POST /tryons': async (req, _p, u) => { const v = await input(req, z.object({ productId: z.string().max(60), colour: z.string().max(60).nullish(), size: z.string().max(20).nullish() })); return session(u.id, await tryon.startSession(u.id, v)); },
+  'POST /tryons': async (req, _p, u) => { const v = await input(req, z.object({ productId: z.string().max(60), colour: z.string().max(60).nullish(), size: z.string().max(20).nullish(), like: z.string().max(60).nullish() })); return session(u.id, await tryon.startSession(u.id, v)); },
   'GET /tryons/:id': async (_r, p, u) => session(u.id, await tryon.sessionFor(u.id, p.id)),
   'PATCH /tryons/:id': async (req, p, u) => { const v = await input(req, z.object({ items: tryon.itemsInput })); return session(u.id, await tryon.changeItems(u.id, p.id, v.items)); },
   'DELETE /tryons/:id': async (_r, p, u) => { await tryon.forgetSession(u.id, p.id); return json({ ok: true }); },
-  'POST /tryons/:id/render': async (req, p, u) => { const v = await input(req, z.object({ kind: z.enum(['3d', 'photo']).default('3d'), again: z.boolean().optional() })); return json(tryon.jobView(await tryon.startRender(u.id, await tryon.sessionFor(u.id, p.id), v.kind, v.again))); },
+  'POST /tryons/:id/render': async (req, p, u) => { const v = await input(req, z.object({ kind: z.enum(['3d', 'photo']).default('3d'), only: z.boolean().optional(), again: z.boolean().optional() })); return json(tryon.jobView(await tryon.startRender(u.id, await tryon.sessionFor(u.id, p.id), v.kind, v))); },
   'POST /tryons/:id/outfits': async (req, p, u) => { limit(`style:${u.id}`, 60, 60); return json({ outfits: await recommend(u.id, await tryon.sessionFor(u.id, p.id), await input(req, stylingInput)) }); },
   'GET /jobs/:id': async (_r, p, u) => json(tryon.jobView(await tryon.jobFor(u.id, p.id))),
   'GET /jobs/:id/result': async (_r, p, u) => { const f = await tryon.jobResult(u.id, p.id); return fileResponse(f.data, f.mime, { maxAge: 3600 }); },

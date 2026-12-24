@@ -58,7 +58,7 @@ if (!isMainThread) {
   await Promise.all([0, 1].map(async () => {
     const browser = await chromium.launch(), page = await browser.newPage(); page.on('pageerror', (e) => console.error(e)); await page.goto(`http://127.0.0.1:${port}/`); await page.waitForFunction('window.shoot');
     for (let s = todo.shift(); s; s = todo.shift()) {
-      const worn = pieces(s).map(({ item, p, c }) => ({ id: p.category === 'shoes' ? 'shoes' : item.id, fabric: p.fabric, look: { ...item.look, ...c.look, colour: c.hex }, ...(c.shoe && { shoe: c.shoe }) }));
+      const worn = pieces(s).map(({ item, p, c }) => ({ id: p.category === 'shoes' ? 'shoes' : item.id, fabric: p.fabric, look: { ...item.look, ...c.look, colour: c.hex }, legs: ['bottom', 'dress'].includes(CATEGORY[p.category].slot), ...(c.shoe && { shoe: c.shoe }) }));
       const data = await page.evaluate((v) => (window as unknown as { shoot(v: unknown): Promise<string> }).shoot(v), { ...s, shape: files.get(s.name)!.shape, dressed: !!files.get(s.name)!.file, avatar: s.who.avatar, worn, who: undefined, wear: undefined });
       writeFileSync(path.join(out, `${s.name}.webp`), Buffer.from(data.split(',')[1], 'base64')); console.log('picture', s.name);
     }

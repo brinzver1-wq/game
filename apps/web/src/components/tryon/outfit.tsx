@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { money } from '@/lib/format';
 import { colourOf, pictureOf } from '@/lib/render';
-import type { ItemView } from '@/server/services/tryon';
+import type { ItemView } from '@/server/services/pieces';
 import { FitSummary, FitZones, SizeStrip, sizeWord } from '../fit.tsx';
 import { Icon } from '../icons.tsx';
 import { Button, Swatches, Switch } from '../ui.tsx';

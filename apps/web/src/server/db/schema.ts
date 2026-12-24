@@ -1,5 +1,5 @@
 import type { AvatarLook } from '@bodyid/viewer/look-types';
-import type { BodyInput, BodyShape, Category, Construction, FabricName, Fit, FitPreference, GarmentLook, MeasuredValue, MeasureKey, Occasion, Season, SizeRow, Style } from '@bodyid/engine';
+import type { BodyInput, BodyShape, Category, Construction, Department, FabricName, Fit, FitPreference, GarmentLook, MeasuredValue, MeasureKey, Occasion, Season, SizeRow, Style } from '@bodyid/engine';
 import { relations } from 'drizzle-orm';
 import { boolean, index, integer, jsonb, pgTable, real, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 
@@ -151,6 +151,8 @@ export const product = pgTable('product', {
   colours: jsonb('colours').$type<ProductColour[]>().notNull(),
   sizes: jsonb('sizes').$type<SizeRow[]>().notNull(),
   fit: text('fit').$type<Fit>().notNull().default('regular'),
+  /** Empty when the shop does not say. Only used to choose outfit suggestions. */
+  department: text('department').$type<Department>(),
   fabric: text('fabric').$type<FabricName>().notNull(),
   stretchPct: real('stretch_pct').notNull().default(2),
   construction: jsonb('construction').$type<Construction>().notNull().default({}),

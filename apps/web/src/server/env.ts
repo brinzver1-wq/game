@@ -1,5 +1,6 @@
 /** All server configuration in one place. Nothing here may be imported from client code. */
 import 'server-only';
+import { availableParallelism } from 'node:os';
 import path from 'node:path';
 
 const root = process.env.BODYID_ROOT ?? path.resolve(/* turbopackIgnore: true */ process.cwd(), process.cwd().endsWith(path.join('apps', 'web')) ? '../..' : '.');
@@ -38,5 +39,6 @@ export const env = {
   scanRetentionHours: Number(process.env.SCAN_RETENTION_HOURS ?? 24),
   ios: { teamId: process.env.IOS_TEAM_ID ?? '', bundleId: process.env.IOS_BUNDLE_ID ?? 'com.example.bodyid' },
   android: { package: process.env.ANDROID_PACKAGE ?? 'com.example.bodyid', fingerprints: (process.env.ANDROID_SHA256_FINGERPRINTS ?? '').split(',').map((f) => f.trim()).filter(Boolean) },
-  workers: Math.max(1, Number(process.env.DRAPE_WORKERS ?? 1)),
+  /** Calculations at the same time. Two show a chosen piece and its whole outfit in parallel; one core stays free for the website. */
+  workers: Math.max(1, Number(process.env.DRAPE_WORKERS) || Math.min(2, availableParallelism() - 1)),
 };

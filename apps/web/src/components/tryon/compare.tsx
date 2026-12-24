@@ -5,8 +5,9 @@ import { api, messageOf } from '@/lib/api';
 import { day, money, plural } from '@/lib/format';
 import { colourOf, pictureOf } from '@/lib/render';
 import type { SavedOutfitView } from '@/server/services/library';
+import type { ItemView } from '@/server/services/pieces';
 import type { BodyView } from '@/server/services/profile';
-import type { ItemView, SessionView, TriedView } from '@/server/services/tryon';
+import type { SessionView, TriedView } from '@/server/services/tryon';
 import { easeText, SizeStrip, toneOf, wordOf } from '../fit.tsx';
 import { Icon } from '../icons.tsx';
 import { StageView, TurnButtons, useBody, useStage } from '../stage.tsx';
@@ -26,8 +27,8 @@ function otherSize({ report, size, product: { sizes } }: ItemView): string | nul
 /** Two try-ons on the same body, next to each other: two shops, two pieces, or two sizes of one piece. */
 export function Compare({ body, initial, recent, looks }: { body: BodyView; initial: [SessionView, SessionView | null]; recent: TriedView[]; looks: SavedOutfitView[] }) {
   const stage = useStage({ gestures: 'page', ruler: true, pair: true, insets: { top: 112, bottom: 88 } }), { studio } = stage, ready = useBody(studio, body), toast = useToast();
-  const left = useTry<SessionView | null>(initial[0]), right = useTry(initial[1]), sides = [left, right] as const, views = [useLook(studio, ready, left.s, 0), useLook(studio, ready, right.s, 1)] as const;
-  const [map, setMap] = useState(false), [pick, setPick] = useState<Side | null>(null), [busy, setBusy] = useState(false);
+  const left = useTry<SessionView | null>(initial[0]), right = useTry(initial[1]), sides = [left, right] as const, [alone, setAlone] = useState(false);
+  const views = [useLook(studio, ready, left.s, { side: 0, only: alone }), useLook(studio, ready, right.s, { side: 1, only: alone })] as const, [map, setMap] = useState(false), [pick, setPick] = useState<Side | null>(null), [busy, setBusy] = useState(false);
   useEffect(() => { studio?.fit(map); }, [studio, map]);
   // The address always names the two try-ons on screen, so that reloading and going back show the same pair.
   useEffect(() => { window.history.replaceState(null, '', `/compare?a=${left.s!.id}${right.s ? `&b=${right.s.id}` : ''}`); }, [left.s?.id, right.s?.id]);
@@ -38,10 +39,10 @@ export function Compare({ body, initial, recent, looks }: { body: BodyView; init
   return <div className="try versus">
     <header className="try-top"><Link href="/home" className="btn icon float" aria-label="BODY ID home" title="Home"><Icon name="home" /></Link></header>
     <section className="try-stage" aria-label="Both looks">
-      <StageView stage={stage} ready={ready} label={both.map((s) => (s ? `Your body wearing ${s.items.map((i) => i.product.name).join(', ')}` : 'Your body')).join(' next to ')}>
+      <StageView stage={stage} ready={ready} label={both.map((s) => (s ? `Your body wearing ${(alone ? [mainOf(s)] : s.items).map((i) => i.product.name).join(', ')}` : 'Your body')).join(' next to ')}>
         <TurnButtons studio={studio} />
-        <div className="versus-names">{both.map((s, i) => { const v = views[i], m = s && mainOf(s); return <p key={i} role="status">{m ? <><b>{m.product.name}</b><span className="small muted">{v.working && ready ? <><span className="spin" />{v.job?.status === 'processing' ? `Draping ${m.size ?? ''}, ${Math.round((v.job.progress ?? 0) * 100)} %` : 'Preparing'}</> : [shopOf(s), m.size && `size ${m.size}`].filter(Boolean).join(', ')}</span></> : <b>Nothing chosen yet</b>}</p>; })}</div>
-        <div className="versus-map">{(zones[0].length > 0 || zones[1].length > 0) && <button type="button" className="chip" aria-pressed={map} onClick={() => setMap(!map)}><Icon name="ruler" size={19} />Fit map</button>}{map && <div className="legend-bar"><span>Tight</span><i /><span>Loose</span></div>}</div>
+        <div className="versus-names">{both.map((s, i) => { const v = views[i], m = s && mainOf(s); return <p key={i} role="status">{m ? <><b>{m.product.name}</b><span className="small muted">{v.working && ready ? <><span className="spin" />{v.status(true)}</> : [shopOf(s), m.size && `size ${m.size}`].filter(Boolean).join(', ')}</span></> : <b>Nothing chosen yet</b>}</p>; })}</div>
+        <div className="versus-map">{(zones[0].length > 0 || zones[1].length > 0) && <button type="button" className="chip" aria-pressed={map} onClick={() => setMap(!map)}><Icon name="ruler" size={19} />Fit map</button>}{!map && both.some((s) => s && s.items.length > 1) && <button type="button" className="chip" aria-pressed={!alone} onClick={() => setAlone(!alone)}><Icon name="hanger" size={19} />Full outfit</button>}{map && <div className="legend-bar"><span>Tight</span><i /><span>Loose</span></div>}</div>
       </StageView>
     </section>
     <main id="main" className="try-panel">
@@ -73,7 +74,7 @@ function Ways({ s }: { s: SessionView }) {
 function Choose({ side, both, recent, looks, busy, onPick }: { side: Side; both: readonly [SessionView | null, SessionView | null]; recent: TriedView[]; looks: SavedOutfitView[]; busy: boolean; onPick: (id: () => Promise<string>) => void }) {
   const other = both[1 - side], m = other && mainOf(other), size = m && otherSize(m), rest = recent.filter((r) => !both.some((s) => s?.id === r.id));
   return <div className="stack" style={{ '--gap': '26px' }}>
-    {m && size && <Button kind="line" icon="ruler" busy={busy} onClick={() => onPick(async () => (await api<{ id: string }>('POST', '/tryons', { productId: m.productId, colour: m.colour, size })).id)}>{m.product.name} in {size}</Button>}
+    {m && size && <Button kind="line" icon="ruler" busy={busy} onClick={() => onPick(async () => (await api<{ id: string }>('POST', '/tryons', { productId: m.productId, colour: m.colour, size, like: other.id })).id)}>{m.product.name} in {size}</Button>}
     {rest.length > 0 && <section><h3>Tried on</h3><ul className="picks">{rest.map((r) => <li key={r.id}><button type="button" disabled={busy} onClick={() => onPick(async () => r.id)}><Thumb src={r.image} hex={r.hex} size={56} /><span className="stack" style={{ '--gap': '2px' }}><b>{r.name}</b><span className="small muted">{[r.store ?? 'Added by you', r.size && `size ${r.size}`, r.pieces > 1 && plural(r.pieces, 'piece')].filter(Boolean).join(', ')}</span></span></button></li>)}</ul></section>}
     {looks.length > 0 && <section><h3>Saved looks</h3><ul className="picks">{looks.map((o) => <li key={o.id}><button type="button" disabled={busy} onClick={() => onPick(async () => (await api<{ sessionId: string }>('POST', `/outfits/${o.id}/open`)).sessionId)}><Thumb src={o.hasThumb ? `/api/app/outfits/${o.id}/picture` : null} hex="#c9cac4" size={56} /><span className="stack" style={{ '--gap': '2px' }}><b>{o.name}</b><span className="small muted">Saved {day(o.createdAt)}</span></span></button></li>)}</ul></section>}
     <Link className="btn line" href="/discover"><Icon name="shop" size={20} />Try another product first</Link>
