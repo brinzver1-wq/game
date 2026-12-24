@@ -119,6 +119,15 @@ function chartScore(row: SizeRow, body: Body, preference: FitPreference): number
   return n ? s / n : 0;
 }
 
+const basisOf = (p: FitProduct): FitReport['basis'] => CATEGORY[p.category].tryOn !== 'drape' ? 'none' : p.sizes.some((s) => s.garment && Object.keys(s.garment).length) ? 'garment' : p.sizes.some((s) => s.body && Object.keys(s.body).length) ? 'body-chart' : 'none';
+
+/** How far the best size is from right for this body: below 0.5 it fits as designed, from 1 it is a compromise. Infinity: no size can be worn.
+ *  Quick enough for whole catalogues. 0 when the shop publishes no sizes to compare. */
+export function misfit(p: FitProduct, body: Body, preference: FitPreference = 'as-designed'): number {
+  const basis = basisOf(p); if (basis === 'none') return 0;
+  return Math.min(...p.sizes.map((r) => { if (basis === 'body-chart') return chartScore(r, body, preference); const f = sizeFit(p, r, body, preference); return f.wearable ? f.score : Infinity; }));
+}
+
 const noise = (() => {
   // Fixed pseudo-random draws, so the same input always gives the same confidence.
   let seed = 20260714; const u = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; };
@@ -126,7 +135,7 @@ const noise = (() => {
 })();
 
 export function fitReport(p: FitProduct, body: Body, preference: FitPreference = 'as-designed'): FitReport {
-  const basis = CATEGORY[p.category].tryOn !== 'drape' ? 'none' : p.sizes.some((s) => s.garment && Object.keys(s.garment).length) ? 'garment' : p.sizes.some((s) => s.body && Object.keys(s.body).length) ? 'body-chart' : 'none';
+  const basis = basisOf(p);
   const sizes = p.sizes.map((r) => sizeFit(p, r, body, preference)), notes: string[] = [];
   if (basis === 'none') return { sizes, recommended: null, confidence: 0, runnerUp: null, basis, notes: [CATEGORY[p.category].tryOn === 'drape' ? 'This product has no size chart, so no size can be suggested.' : 'Sizing advice is not available for this category yet.'] };
   const scoreAll = (b: Body) => p.sizes.map((r, i) => (basis === 'garment' ? (b === body ? sizes[i] : sizeFit(p, r, b, preference)).score : chartScore(r, b, preference)));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { harmony, suggestOutfits, type Category, type Fit, type Style, type StyleItem } from '../src/index.ts';
+import { basicsFor, harmony, suggestOutfits, type Category, type Fit, type Style, type StyleItem } from '../src/index.ts';
 
 const item = (id: string, category: Category, colour: string, styles: Style[], formality: number, fit: Fit = 'regular', seasons: StyleItem['seasons'] = []): StyleItem => ({ id, name: id, category, colour, colourName: id.split('-')[0], styles, seasons, formality, fit });
 const pool = [
@@ -25,6 +25,20 @@ describe('stylist', () => {
     expect(a.picks.some((p) => p.slot === 'outer')).toBe(false);
     const b = suggestOutfits({ anchor, pool, season: 'summer', count: 1, seen: [a.picks.map((p) => p.item.id)] })[0];
     expect(b.picks.map((p) => p.item.id)).not.toEqual(a.picks.map((p) => p.item.id));
+  });
+  it('completes a look without hiding the chosen piece under a jacket', () => {
+    expect(basicsFor('shirt')).toEqual(['bottom', 'shoes']); expect(basicsFor('jeans')).toEqual(['top', 'shoes']); expect(basicsFor('coat')).toEqual(['top', 'bottom', 'shoes']); expect(basicsFor('dress')).toEqual(['shoes']);
+  });
+  it('never suggests what does not come in a size for this person, unless they own it', () => {
+    const small = pool.map((i) => (i.category === 'jeans' || i.category === 'trousers' ? { ...i, misfit: 6 } : i)), bottoms = (p: StyleItem[]) => suggestOutfits({ anchor, pool: p, season: 'summer' }).flatMap((o) => o.picks).filter((p) => p.slot === 'bottom').map((p) => p.item.id);
+    expect(bottoms(small)).toEqual([]);
+    expect(new Set(bottoms(small.map((i) => (i.id === 'black-jeans' ? { ...i, owned: true } : i))))).toEqual(new Set(['black-jeans']));
+  });
+  it('stays in the department someone shops in, and follows the chosen piece where the shop has nothing else', () => {
+    const split = pool.map((i): StyleItem => ({ ...i, department: i.id === 'black-jeans' ? 'women' : i.category === 'trousers' ? 'men' : 'unisex' })), bottoms = (p: StyleItem[], a = anchor) => new Set(suggestOutfits({ anchor: a, pool: p, wears: 'women', season: 'summer' }).flatMap((o) => o.picks).filter((p) => p.slot === 'bottom').map((p) => p.item.id));
+    expect(bottoms(split)).toEqual(new Set(['black-jeans']));
+    expect(bottoms(split.filter((i) => i.id !== 'black-jeans'), { ...anchor, department: 'men' }).size).toBeGreaterThan(0);
+    expect(bottoms(split.filter((i) => i.id !== 'black-jeans'), { ...anchor, department: 'women' }).size).toBe(0);
   });
   it('returns nothing rather than inventing products when the catalogue is empty', () => { expect(suggestOutfits({ anchor, pool: [] })).toEqual([]); });
   it('rates neutrals above clashing brights', () => {

@@ -1,8 +1,8 @@
 /**
  * Builds complete outfits around one product, using only products that really exist in the given catalogue.
- * The rules are explicit (colour, formality, silhouette, season, shop tags), so every pick can explain itself.
+ * The rules are explicit (size, colour, formality, silhouette, season, shop tags), so every pick can explain itself.
  */
-import { CATEGORY, type Category, type Fit, type Slot } from '../product.ts';
+import { CATEGORY, type Category, type Department, type Fit, type Slot } from '../product.ts';
 import { harmony, isNeutral, toLch } from './color.ts';
 
 export const STYLES = ['casual', 'streetwear', 'minimalist', 'smart-casual', 'sport', 'elegant', 'oversized', 'modern', 'classic'] as const;
@@ -24,6 +24,9 @@ export interface StyleItem {
   /** 1 = gym or beach, 3 = office, 5 = black tie. */
   formality: number;
   fit: Fit;
+  department?: Department | null;
+  /** How far the best size is from fitting this person, see `misfit` in fit/report.ts. */
+  misfit?: number;
   owned?: boolean;
 }
 export interface StyleRequest {
@@ -31,6 +34,8 @@ export interface StyleRequest {
   pool: StyleItem[];
   preset?: Style;
   liked?: Style[];
+  /** The department this person shops in. Empty when they use both. */
+  wears?: 'women' | 'men';
   season?: Season;
   occasion?: Occasion;
   count?: number;
@@ -58,8 +63,21 @@ export function slotsFor(anchor: Category, season: Season, preset?: Style): Slot
   return all.filter((s) => s !== slot && (s !== 'outer' || (cool && preset !== 'sport')));
 }
 
+/** What makes someone look dressed with only this one piece chosen. No jacket over a chosen top, because it would hide it. */
+export function basicsFor(anchor: Category): Slot[] {
+  return ({ outer: ['top', 'bottom', 'shoes'], dress: ['shoes'], top: ['bottom', 'shoes'], bottom: ['top', 'shoes'], shoes: ['top', 'bottom'], accessory: ['top', 'bottom', 'shoes'] } satisfies Record<Slot, Slot[]>)[CATEGORY[anchor].slot];
+}
+
+/** Pieces for one place on the body: only what comes in a size for this person, from the department they shop in.
+ *  A shop that has nothing there for them is asked for the department of the chosen piece. */
+function candidates(slot: Slot, r: StyleRequest): StyleItem[] {
+  const all = r.pool.filter((i) => i.id !== r.anchor.id && CATEGORY[i.category].slot === slot && (i.owned || (i.misfit ?? 0) < 4));
+  const mine = all.filter((i) => i.owned || !r.wears || !i.department || i.department === 'unisex' || i.department === r.wears);
+  return mine.length ? mine : all.filter((i) => i.department === r.anchor.department);
+}
+
 function single(i: StyleItem, r: StyleRequest, season: Season): number {
-  let s = 0;
+  let s = i.owned ? 0 : -Math.min(1.5, Math.max(0, (i.misfit ?? 0) - 0.5) * 0.5);
   if (r.preset) s += i.styles.includes(r.preset) ? 1.1 : r.preset === 'oversized' && BULK[i.fit] >= 2 ? 0.8 : -0.5;
   if (r.liked?.length) s += Math.min(0.5, i.styles.filter((t) => r.liked!.includes(t)).length * 0.25);
   s += i.seasons.length === 0 || i.seasons.includes(season) ? 0.35 : -0.9;
@@ -104,7 +122,7 @@ export function suggestOutfits(r: StyleRequest): Outfit[] {
   type Beam = { items: { slot: Slot; item: StyleItem }[]; score: number };
   let beams: Beam[] = [{ items: [], score: 0 }];
   for (const slot of slots) {
-    const options = r.pool.filter((i) => i.id !== r.anchor.id && CATEGORY[i.category].slot === slot);
+    const options = candidates(slot, r);
     if (!options.length) continue;
     const next: Beam[] = [];
     for (const b of beams) for (const item of options) {

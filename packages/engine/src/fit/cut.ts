@@ -45,11 +45,13 @@ export function cutFor(p: FitProduct, row: SizeRow): CutResult {
   const shoulder = need('shoulder', () => made * { slim: 0.42, regular: 0.445, relaxed: 0.49, oversized: 0.545 }[p.fit]);
   // The lower a shoulder seam sits, the shorter the sleeve: from the neck to the wrist it is the same way in every cut.
   const sleeve = need('sleeve', () => (p.category === 't-shirt' ? 22 : 58.5 + made * 0.25 - shoulder / 2));
+  // Long sleeves narrow towards the wrist: buttoned cuffs on shirts, room for a sleeve underneath on jackets.
+  const cuff = g.cuff ?? (sleeve > 32 && !c.ribCuff ? (outer ? 14.5 : p.category === 'shirt' ? 12.5 : 11) : undefined);
   const spec: TopSpec = {
     chest,
     length: need('length', () => (p.category === 'dress' ? 100 : p.category === 'coat' ? 98 : 60 + chest * 0.2)),
     shoulder, sleeve,
-    waist: g.waist, hem: g.hem, bicep: g.bicep, cuff: g.cuff,
+    waist: g.waist, hem: g.hem, bicep: g.bicep, cuff,
     neck: c.neck ?? { shirt: 'collar', hoodie: 'hood', jacket: 'stand', coat: 'collar' }[p.category as string] as TopSpec['neck'] ?? 'crew',
     neckWidth: c.neckWidth, neckDepth: c.neckDepth, open: c.open ?? outer, ribHem: c.ribHem, ribCuff: c.ribCuff,
   };

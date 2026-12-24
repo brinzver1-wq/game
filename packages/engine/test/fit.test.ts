@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cutFor, fitReport, type FitProduct } from '../src/index.ts';
+import { cutFor, fitReport, misfit, type FitProduct } from '../src/index.ts';
 import { JEANS, man, solver, TEE } from './helpers.ts';
 
 describe('size recommendation', () => {
@@ -35,6 +35,13 @@ describe('size recommendation', () => {
     expect(r).toMatchObject({ recommended: 'M', basis: 'body-chart' });
     expect(r.notes.join(' ')).toMatch(/assumption/);
     expect(cutFor(p, p.sizes[1]).assumed).toContain('chest');
+  });
+  it('tells how far the best size of a product is from fitting', () => {
+    const child = { ...TEE, sizes: TEE.sizes.map((s, i) => ({ label: s.label, garment: { chest: 36 + i * 2, length: 50, shoulder: 32, sleeve: 15 } })) };
+    expect(misfit(TEE, man)).toBeLessThan(0.5);
+    expect(misfit(child, man)).toBeGreaterThan(4);
+    expect(misfit({ ...JEANS, sizes: JEANS.sizes.slice(0, 1) }, man)).toBe(Infinity); // cannot be closed
+    expect(misfit({ ...TEE, sizes: [{ label: 'One size' }] }, man)).toBe(0); // nothing known, so nothing against it
   });
   it('refuses to guess without any size data or for categories without sizing support', () => {
     expect(fitReport({ ...TEE, sizes: [{ label: 'One size' }] }, man).recommended).toBeNull();

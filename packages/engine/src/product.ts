@@ -40,6 +40,8 @@ export const CATEGORY: Record<Category, CategoryInfo> = {
 
 export const FITS = ['slim', 'regular', 'relaxed', 'oversized'] as const;
 export type Fit = (typeof FITS)[number];
+export const DEPARTMENTS = ['women', 'men', 'unisex'] as const;
+export type Department = (typeof DEPARTMENTS)[number];
 
 /** Flat garment measurements in cm, as printed on a "garment measurements" size chart. */
 export const GARMENT_KEYS = ['chest', 'length', 'shoulder', 'sleeve', 'waist', 'hip', 'hem', 'rise', 'inseam', 'thigh', 'knee', 'bicep', 'cuff'] as const;

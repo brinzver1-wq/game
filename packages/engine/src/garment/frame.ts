@@ -2,6 +2,7 @@
 import type { BodyAsset } from '../body/asset.ts';
 import type { BodyMesh } from '../body/model.ts';
 import { clamp, lerp, type V3 } from '../math.ts';
+import { handShape, type Hand } from './hand.ts';
 
 export interface Row { a: number; front: number; back: number }
 export interface BodyFrame {
@@ -15,6 +16,7 @@ export interface BodyFrame {
   arm: { s: V3; e: V3; w: V3; radius: (t: number) => number };
   /** Left arm and hand per centimetre of height: centre x, centre z, radius. */
   armRow: (y: number) => { x: number; z: number; r: number };
+  hand: Hand;
   neckY: number; neckHalf: number; shoulderX: number; armpitY: number; waistY: number; hipY: number; crotchY: number; ankleY: number;
 }
 
@@ -69,6 +71,7 @@ export function bodyFrame(asset: BodyAsset, b: BodyMesh): BodyFrame {
     armRow: (y) => { const l = at(A, y); return { x: (l.x0 + l.x1) / 2, z: (l.z0 + l.z1) / 2, r: Math.max(l.x1 - l.x0, l.z1 - l.z0) / 2 }; },
     ridge: (x) => { const c = clamp(Math.abs(x) - 0.5, 0, ridgeN - 1.001), i = Math.floor(c), A = R[i], B = R[i + 1]; return { y: lerp(A.y, B.y, c - i), z: lerp(A.z, B.z, c - i) }; },
     arm: { s, e, w, radius: (t) => (t < 0.45 ? lerp(ru * 1.12, ru, t / 0.45) : t < 0.62 ? lerp(ru, rf, (t - 0.45) / 0.17) : lerp(rf, rw, (t - 0.62) / 0.38)) },
+    hand: handShape(asset, b),
     neckY: b.landmarks.neckSideL[1], neckHalf: Math.abs(b.landmarks.neckSideL[0]), shoulderX: S[0], armpitY: s[1] - 11 * (b.height / 172),
     waistY: b.loops.waist[1], hipY: b.loops.hips[1], crotchY, ankleY: b.joints.foot_l[1],
   };

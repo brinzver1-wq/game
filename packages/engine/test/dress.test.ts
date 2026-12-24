@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildSdf, sampleSdf } from '../src/cloth/sdf.ts';
-import { cutFor, decodeHidden, dress, encodeDressed, readGlb, type Dressed } from '../src/index.ts';
+import { handShape, Tube } from '../src/garment/hand.ts';
+import { cutFor, decodeHidden, dress, encodeDressed, readGlb, type Dressed, type FitProduct, type GarmentInput, type Layer } from '../src/index.ts';
 import { asset, JEANS, man, solver, TEE } from './helpers.ts';
 
 const body = solver.mesh(man.shape), quick = { spacing: 2.2, frames: 60, substeps: 12 };
@@ -35,6 +36,14 @@ describe('dressing a body', () => {
     expect(low.length).toBeGreaterThan(20);
     expect(mean(low)).toBeLessThan(1.5);
   });
+  it('gives the same result when finished layers are reused', () => {
+    const kept = new Map<string, Layer>(), keep = { ...quick, layers: kept, bodyKey: 'man' };
+    dress(asset, body, [jeans, tee(1)], keep); expect(kept.size).toBe(2);
+    const again = dress(asset, body, [jeans, tee(2)], keep), fresh = dress(asset, body, [jeans, tee(2)], quick);
+    expect(kept.size).toBe(3); // only the shirt in its new size was calculated
+    again.garments.forEach((g, i) => { expect(g.x).toEqual(fresh.garments[i].x); expect(g.gap).toEqual(fresh.garments[i].gap); });
+    expect(again.hidden).toEqual(fresh.hidden);
+  });
   it('round-trips through GLB', () => {
     const file = encodeDressed(d, { tee: '#ffffff' }), r = readGlb(file), g = r.meshes.find((m) => m.name === 'tee')!, src = d.garments.find((q) => q.id === 'tee')!;
     expect(r.meshes.map((m) => m.name)).toEqual(['jeans', 'tee', 'shoes:upper', 'shoes:sole', 'shoes:laces']);
@@ -43,5 +52,24 @@ describe('dressing a body', () => {
     expect(g.index.length).toBe(src.mesh.rtris.length);
     expect(decodeHidden(r.extras.hidden as string, asset.verts)).toEqual(d.hidden);
     expect(file.length).toBeLessThan(700_000);
+  });
+});
+
+describe('sleeves and hands', () => {
+  const hand = handShape(asset, body), long = (id: string, layer: number, sleeve: number, cuff: number, chest = 55, open = false): GarmentInput => {
+    const p: FitProduct = { category: open ? 'coat' : 'sweater', fit: 'regular', fabric: 'jersey', sizes: [{ label: 'M', garment: { chest, length: 72, shoulder: 47, sleeve, bicep: chest * 0.36, cuff } }] };
+    return { id, layer, fabric: 'jersey', cut: cutFor(p, p.sizes[0]).cut };
+  };
+  /** How far each particle of the left sleeve is beyond the wrist, and from the line of the forearm. */
+  const sleeve = (g: Dressed['garments'][number]) => { const t = new Tube(hand, g.x, g.mesh.zone, 2), out = []; for (let i = 0; i < g.mesh.n; i++) if (g.mesh.zone[i] === 2) out.push(t.at(g.x[i * 3], g.x[i * 3 + 1], g.x[i * 3 + 2])); return out; };
+  it('keeps a narrow cuff at the wrist and lets a wide sleeve fall over the hand', () => {
+    const end = (cuff: number) => Math.max(...sleeve(dress(asset, body, [long('knit', 2, 74, cuff)], quick).garments[0]).map((p) => p.t));
+    expect(hand.round).toBeGreaterThan(20); expect(hand.round).toBeLessThan(32);
+    expect(end(9)).toBeLessThan(4); expect(end(20)).toBeGreaterThan(7);
+  });
+  it('keeps a shirt sleeve inside the sleeve of a coat', () => {
+    const d = dress(asset, body, [long('shirt', 2, 68, 12), long('coat', 3, 66, 17, 62, true)], quick), [shirt, coat] = d.garments, outer = new Tube(hand, coat.x, coat.mesh.zone, 2);
+    let inside = 0, all = 0; for (const p of sleeve(shirt)) { const lim = outer.radius(p.t, p.a); if (lim === null) continue; all++; if (p.r <= lim + 0.3) inside++; }
+    expect(all).toBeGreaterThan(20); expect(inside / all).toBeGreaterThan(0.97);
   });
 });
