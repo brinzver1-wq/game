@@ -1,5 +1,8 @@
 import type { Fabric } from './sim.ts';
 
+/** How far, in cm, the chambers of a quilted garment bulge out over its cloth. */
+export const PADDING = 1.7;
+
 /** Physical presets. Values are tuned by eye against typical drape, not measured on fabric samples. */
 export const FABRICS = {
   jersey: { stretch: 0.72, bend: 0.22, friction: 0.4, thickness: 0.4 },

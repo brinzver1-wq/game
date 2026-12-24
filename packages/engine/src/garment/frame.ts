@@ -17,6 +17,8 @@ export interface BodyFrame {
   /** Left arm and hand per centimetre of height: centre x, centre z, radius. */
   armRow: (y: number) => { x: number; z: number; r: number };
   hand: Hand;
+  /** How much of every body vertex belongs to an arm: 1 on the arm, 0 on the rest of the body, in between around the shoulder. */
+  arms: Float32Array;
   neckY: number; neckHalf: number; shoulderX: number; armpitY: number; waistY: number; hipY: number; crotchY: number; ankleY: number;
 }
 
@@ -72,6 +74,7 @@ export function bodyFrame(asset: BodyAsset, b: BodyMesh): BodyFrame {
     ridge: (x) => { const c = clamp(Math.abs(x) - 0.5, 0, ridgeN - 1.001), i = Math.floor(c), A = R[i], B = R[i + 1]; return { y: lerp(A.y, B.y, c - i), z: lerp(A.z, B.z, c - i) }; },
     arm: { s, e, w, radius: (t) => (t < 0.45 ? lerp(ru * 1.12, ru, t / 0.45) : t < 0.62 ? lerp(ru, rf, (t - 0.45) / 0.17) : lerp(rf, rw, (t - 0.62) / 0.38)) },
     hand: handShape(asset, b),
+    arms: Float32Array.from({ length: n }, (_, v) => { let on = 0, all = 0; for (let k = v * 4; k < v * 4 + 4; k++) { all += asset.skinW[k]; if (kind[asset.skinIdx[k]] === 2) on += asset.skinW[k]; } return on / all; }),
     neckY: b.landmarks.neckSideL[1], neckHalf: Math.abs(b.landmarks.neckSideL[0]), shoulderX: S[0], armpitY: s[1] - 11 * (b.height / 172),
     waistY: b.loops.waist[1], hipY: b.loops.hips[1], crotchY, ankleY: b.joints.foot_l[1],
   };

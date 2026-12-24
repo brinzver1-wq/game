@@ -101,23 +101,25 @@ export function buildShoes(b: BodyMesh, spec: ShoeSpec): ShoeMesh {
     const r1 = inner(0.25, 0.18), r2 = inner(0.6, 0.05), r3 = inner(0.7, -1.2);
     band(ids[ids.length - 1], r1); band(r1, r2); band(r2, r3);
   });
+  // Outline of the foot at height y, k cm further out.
+  const out = (k: number, y: number): V3[] => base.map(([s, w], j) => { const a = base[(j + AROUND - 1) % AROUND], c = base[(j + 1) % AROUND], tx = c[0] - a[0], tw = c[1] - a[1], l = Math.hypot(tx, tw) || 1; return [s + (tw / l) * k, y, w - (tx / l) * k]; });
+  const sg = (() => { const o = out(1, 0), i = out(0, 0); return Math.max(...o.map((p) => p[0])) > Math.max(...i.map((p) => p[0])) ? 1 : -1; })();
+  const runner = spec.style === 'runner', heeled = spec.style === 'loafer' || spec.style === 'boot';
+  // Dress shoes have a thin welt and a separate heel, sneakers a cup that wraps the foot.
+  const prof: [number, number][] = spec.style === 'loafer' ? [[-0.1, 0.3], [0.34, 0.25], [0.4, 0.05], [0.4, -0.3], [0.3, -sole * 0.6], [0.2, -sole]]
+    : heeled ? [[-0.1, 0.9], [0.5, 0.8], [0.6, 0.5], [0.6, -0.4], [0.45, -sole * 0.7], [0.35, -sole]]
+    : [[-0.1, 1.4], [0.28, 1.3], [0.42, 0.95], [runner ? 0.95 : 0.5, -sole * 0.35], [runner ? 0.8 : 0.5, -sole * 0.75], [0.25, -sole]];
   part('sole', () => {
-    const out = (k: number, y: number): V3[] => base.map(([s, w], j) => { const a = base[(j + AROUND - 1) % AROUND], c = base[(j + 1) % AROUND], tx = c[0] - a[0], tw = c[1] - a[1], l = Math.hypot(tx, tw) || 1; return [s + (tw / l) * k, y, w - (tx / l) * k]; });
-    const sg = (() => { const o = out(1, 0), i = out(0, 0); return Math.max(...o.map((p) => p[0])) > Math.max(...i.map((p) => p[0])) ? 1 : -1; })();
-    const runner = spec.style === 'runner', heeled = spec.style === 'loafer' || spec.style === 'boot';
-    // Dress shoes have a thin welt and a separate heel, sneakers a cup that wraps the foot.
-    const prof: [number, number][] = spec.style === 'loafer' ? [[-0.1, 0.3], [0.34, 0.25], [0.4, 0.05], [0.4, -0.3], [0.3, -sole * 0.6], [0.2, -sole]]
-      : heeled ? [[-0.1, 0.9], [0.5, 0.8], [0.6, 0.5], [0.6, -0.4], [0.45, -sole * 0.7], [0.35, -sole]]
-      : [[-0.1, 1.4], [0.28, 1.3], [0.42, 0.95], [runner ? 0.95 : 0.5, -sole * 0.35], [runner ? 0.8 : 0.5, -sole * 0.75], [0.25, -sole]];
     const length = toeS - heelS, arch = (s: number, y: number) => { const t = (s - heelS) / length; return heeled && y < -0.35 ? Math.min(0, y + 0.55) * -(smoothstep(0.29, 0.33, t) * (1 - 0.55 * smoothstep(0.5, 0.66, t))) : 0; };
     const rings = prof.map(([k, y]) => ringIds(out(k * sg, y).map(([s, q, w]): V3 => [s, q + arch(s, y), w])));
     for (let i = 1; i < rings.length; i++) band(rings[i], rings[i - 1]);
     const mid = base.reduce((m, p) => [m[0] + p[0] / AROUND, m[1] + p[1] / AROUND] as V2, [0, 0] as V2), c = put([mid[0], -sole, mid[1]]), last = rings[rings.length - 1];
     for (let j = 0; j < AROUND; j++) tris.push(c, last[j], last[(j + 1) % AROUND]);
   });
-  if (spec.style === 'sneaker' || spec.style === 'runner') part('laces', () => {
+  const laced = spec.style === 'sneaker' || spec.style === 'runner', ridge = AROUND / 2, eyelets = Math.round(grid.length * 0.42);
+  if (laced) part('laces', () => {
     // Laces cross the instep between two rows of eyelets that follow the front ridge of the shell.
-    const ridge = AROUND / 2, from = Math.round(grid.length * 0.42), to = grid.length - 2, n = 6;
+    const from = eyelets, to = grid.length - 2, n = 6;
     for (let q = 0; q < n; q++) {
       const lv = lerp(from, to, q / (n - 1)), i = Math.min(grid.length - 2, Math.floor(lv)), f = lv - i, line: V3[] = [];
       for (let a = -3; a <= 3; a++) { const j = (ridge + a + AROUND) % AROUND, p = grid[i][j], u = grid[i + 1][j]; line.push([lerp(p[0], u[0], f) + 0.12, lerp(p[1], u[1], f) + 0.22 + 0.1 * (1 - Math.abs(a) / 3), lerp(p[2], u[2], f)]); }
@@ -147,12 +149,13 @@ export function buildShoes(b: BodyMesh, spec: ShoeSpec): ShoeMesh {
     for (let t = g.from * 3; t < (g.from + g.count) * 3; t += 3) { T.push(tris[t], tris[t + 1], tris[t + 2]); T.push(n + tris[t], n + tris[t + 2], n + tris[t + 1]); }
     groups.push({ part: g.part, from, count: T.length / 3 - from });
   }
-  // Closed shell: the upper with a lid on both ends, slightly fuller than the visible shoe.
+  // Closed shell: sole and upper with a lid on both ends, raised by the height of the laces so that no trouser leg sinks into them.
+  const laces = (i: number, j: number) => (laced ? 0.55 * smoothstep(eyelets - 2, eyelets, i) * (1 - smoothstep(3, 6, Math.abs(j - ridge))) : 0);
+  const edge = prof[1][1] + 0.2, above = grid.findIndex((row) => row.every((p) => p[1] > edge)), soles = prof.slice(1).reverse().map(([k, y]) => out(k * sg, y)), lay = [...soles, ...grid.slice(above)];
   const sp: number[] = [], st: number[] = [];
   for (const side of [1, -1]) {
     const start = sp.length / 3, vid = (i: number, j: number) => start + i * AROUND + (j % AROUND);
-    const lay = [grid[0].map((p): V3 => [p[0], -sole, p[2]]), ...grid];
-    for (const r of lay) for (const [s, y, w] of r) { const [x, z] = toW(s, w); sp.push(x * side, y + spring(s), z); }
+    lay.forEach((r, i) => r.forEach(([s, y, w], j) => { const [x, z] = toW(s, w); sp.push(x * side, y + spring(s) + laces(i - soles.length + above, j), z); }));
     const c0 = sp.length / 3; for (const r of [lay[0], lay[lay.length - 1]]) { const m = r.reduce((q, p) => [q[0] + p[0] / AROUND, q[1] + p[1] / AROUND, q[2] + p[2] / AROUND] as V3, [0, 0, 0] as V3), [x, z] = toW(m[0], m[2]); sp.push(x * side, m[1], z); }
     for (let i = 1; i < lay.length; i++) for (let j = 0; j < AROUND; j++) st.push(vid(i - 1, j), vid(i, j), vid(i - 1, j + 1), vid(i - 1, j + 1), vid(i, j), vid(i, j + 1));
     for (let j = 0; j < AROUND; j++) { st.push(c0, vid(0, j), vid(0, j + 1)); st.push(c0 + 1, vid(lay.length - 1, j + 1), vid(lay.length - 1, j)); }

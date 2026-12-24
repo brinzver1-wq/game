@@ -117,7 +117,7 @@ export function encodeDressed(d: Dressed, colours: Record<string, string>): Uint
       fit[i * 4] = s; fit[i * 4 + 1] = q; fit[i * 4 + 2] = m.panel[i];
     }
     const round = (v: number) => Math.round(v * 100) / 100;
-    return { name: g.id, pos, normal, uv: m.uv, fit, index: m.rtris, color: rgb(colours[g.id] ?? '#999999'), extras: { panels: m.panels.map((p) => ({ ...p, edges: p.edges.map((e) => ({ seam: e.seam, pts: e.pts.map(([x, y]) => [round(x), round(y)]) })) })) } };
+    return { name: g.id, pos, normal, uv: m.uv, fit, index: m.rtris.filter((_, i) => !g.covered[Math.floor(i / 3)]), color: rgb(colours[g.id] ?? '#999999'), extras: { panels: m.panels.map((p) => ({ ...p, edges: p.edges.map((e) => ({ seam: e.seam, pts: e.pts.map(([x, y]) => [round(x), round(y)]) })) })) } };
   });
   if (d.shoes) for (const p of d.shoes.parts) {
     const tri = d.shoes.tris.slice(p.from * 3, (p.from + p.count) * 3), used = new Map<number, number>(), index = Uint32Array.from(tri, (v) => { if (!used.has(v)) used.set(v, used.size); return used.get(v)!; });

@@ -1,7 +1,10 @@
 /** Dresses a body: shoes, then bottoms, tops and outerwear, each layer colliding with the ones underneath. */
 import type { BodyAsset } from './body/asset.ts';
 import type { BodyMesh } from './body/model.ts';
-import { FABRICS, type FabricName } from './cloth/fabrics.ts';
+import { FABRICS, PADDING, type FabricName } from './cloth/fabrics.ts';
+import { bodyNormals, grownSdf, neighbours } from './cloth/grow.ts';
+import { layUnder, underHood } from './cloth/layers.ts';
+import { inSight } from './cloth/sight.ts';
 import { addToSdf, buildSdf, closestTri, sampleSdf, type Sdf } from './cloth/sdf.ts';
 import { simulate, strain, type SimOptions } from './cloth/sim.ts';
 import { buildBottom, buildSkirt, waistbandY, type BottomSpec, type SkirtSpec } from './garment/bottom.ts';
@@ -9,7 +12,7 @@ import { bodyFrame, type BodyFrame } from './garment/frame.ts';
 import type { GarmentMesh } from './garment/pattern.ts';
 import { buildShoes, type ShoeMesh, type ShoeSpec } from './garment/shoes.ts';
 import { clamp, smoothstep } from './math.ts';
-import { addHands, growHand, Tube } from './garment/hand.ts';
+import { addHands, growHand } from './garment/hand.ts';
 import { buildTop, type TopSpec } from './garment/top.ts';
 
 export type Cut =
@@ -24,6 +27,8 @@ export interface GarmentInput {
   layer: number;
   /** Worn inside the waistband. */
   tucked?: boolean;
+  /** Quilted and filled, so it is drawn thicker than its cloth. */
+  padded?: boolean;
 }
 /** A garment after its simulation, before the layers above it press on it. Must not be changed. */
 export interface Layer { mesh: GarmentMesh; x: Float32Array; strain: Float32Array; near: Float32Array; far: Float32Array }
@@ -48,39 +53,14 @@ export interface DressedGarment {
   strain: Float32Array;
   /** Distance from the skin in cm. */
   gap: Float32Array;
+  /** 1 for triangles that cannot be seen because something is always in front of them. */
+  covered: Uint8Array;
 }
 export interface Dressed {
   garments: DressedGarment[];
   shoes: ShoeMesh | null;
   /** 1 for skin that is covered by clothing or shoes. */
   hidden: Uint8Array;
-}
-
-/** Neighbour lists of the body mesh, shared by every call. */
-const adjacency = new WeakMap<BodyAsset, { at: Uint32Array; nb: Uint32Array }>();
-function neighbours(asset: BodyAsset) {
-  let a = adjacency.get(asset);
-  if (!a) {
-    const sets: Set<number>[] = Array.from({ length: asset.verts }, () => new Set());
-    for (let t = 0; t < asset.tris.length; t += 3) for (let e = 0; e < 3; e++) { const i = asset.tris[t + e], j = asset.tris[t + ((e + 1) % 3)]; sets[i].add(j); sets[j].add(i); }
-    const at = new Uint32Array(asset.verts + 1), nb: number[] = [];
-    sets.forEach((s, i) => { nb.push(...s); at[i + 1] = nb.length; });
-    a = { at, nb: Uint32Array.from(nb) };
-    adjacency.set(asset, a);
-  }
-  return a;
-}
-
-function bodyNormals(b: BodyMesh): Float32Array {
-  const p = b.pos, n = new Float32Array(p.length), T = b.tris;
-  for (let t = 0; t < T.length; t += 3) {
-    const a = T[t] * 3, c = T[t + 1] * 3, d = T[t + 2] * 3;
-    const ux = p[c] - p[a], uy = p[c + 1] - p[a + 1], uz = p[c + 2] - p[a + 2], vx = p[d] - p[a], vy = p[d + 1] - p[a + 1], vz = p[d + 2] - p[a + 2];
-    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
-    for (const i of [a, c, d]) { n[i] += x; n[i + 1] += y; n[i + 2] += z; }
-  }
-  for (let i = 0; i < n.length; i += 3) { const l = Math.hypot(n[i], n[i + 1], n[i + 2]) || 1; n[i] /= l; n[i + 1] /= l; n[i + 2] /= l; }
-  return n;
 }
 
 /** Panels that lie on top of everything worn over the garment: a hood falls over the jacket, a shirt collar stays inside it. */
@@ -91,16 +71,20 @@ const outsideMask = (m: GarmentMesh) => {
   return o;
 };
 
-/** For every body vertex: how far from the skin the cloth above it lies (nearest and farthest), -1 where uncovered. */
-function coverage(asset: BodyAsset, b: BodyMesh, skin: Sdf, x: Float32Array, skip?: Uint8Array) {
+/**
+ * For every body vertex: how far from the skin the cloth above it lies (nearest and farthest), -1 where uncovered.
+ * A sleeve that touches the hip does not cover the hip, and trousers do not cover a hand.
+ */
+function coverage(asset: BodyAsset, b: BodyMesh, skin: Sdf, arms: Float32Array, m: GarmentMesh, x: Float32Array, legs: boolean) {
+  const skip = outsideMask(m);
   const near = new Float32Array(asset.verts).fill(-1), far = new Float32Array(asset.verts).fill(-1), s = new Float64Array(4), { at, nb } = neighbours(asset);
   for (let i = 0; i < x.length / 3; i++) {
-    if (skip?.[i]) continue;
+    if (skip[i]) continue;
     const px = x[i * 3], py = x[i * 3 + 1], pz = x[i * 3 + 2], t = closestTri(skin, px, py, pz);
     if (t < 0) continue;
     sampleSdf(skin, px, py, pz, s);
-    const d = Math.max(0, s[0]);
-    for (let e = 0; e < 3; e++) { const v = b.tris[t + e]; if (near[v] < 0 || d < near[v]) near[v] = d; if (d > far[v]) far[v] = d; }
+    const d = Math.max(0, s[0]), sleeve = m.zone[i] > 1, trunk = legs || m.zone[i] === 1;
+    for (let e = 0; e < 3; e++) { const v = b.tris[t + e]; if ((sleeve && arms[v] < 0.02) || (trunk && arms[v] > 0.98)) continue; if (near[v] < 0 || d < near[v]) near[v] = d; if (d > far[v]) far[v] = d; }
   }
   // Cloth particles are sparser than skin vertices in places, so close the small holes.
   for (let r = 0; r < 3; r++) {
@@ -116,16 +100,15 @@ function coverage(asset: BodyAsset, b: BodyMesh, skin: Sdf, x: Float32Array, ski
   return { near, far };
 }
 
-/** The body grown to include the layer underneath, so the next garment lies on top of it. Nowhere does it grow by more than `most`. */
-function grownSdf(asset: BodyAsset, b: BodyMesh, normals: Float32Array, extent: Float32Array, most: Float32Array): Sdf {
-  const { at, nb } = neighbours(asset), e = extent.slice();
-  for (let r = 0; r < 4; r++) {
-    const o = e.slice();
-    for (let v = 0; v < asset.verts; v++) { let s = 0; for (let q = at[v]; q < at[v + 1]; q++) s += o[nb[q]]; e[v] = Math.max(extent[v], Math.min(most[v], (s / (at[v + 1] - at[v])) * 0.96)); }
+/** Closes small gaps in a marked area of the body. In an armpit no point of the cloth is nearest to the skin, and yet it is covered. */
+function closeGaps(asset: BodyAsset, area: Uint8Array): Uint8Array {
+  const { at, nb } = neighbours(asset), seen = area.slice();
+  for (let v = 0; v < asset.verts; v++) {
+    if (seen[v]) continue; const gap = [v]; seen[v] = 1;
+    for (let i = 0; i < gap.length; i++) for (let q = at[gap[i]]; q < at[gap[i] + 1]; q++) if (!seen[nb[q]]) { seen[nb[q]] = 1; gap.push(nb[q]); }
+    if (gap.length < 200) for (const g of gap) area[g] = 1; // openings for hands, feet and head have at least four times as many
   }
-  const p = b.pos.slice();
-  for (let v = 0; v < asset.verts; v++) if (e[v] > 0.02) for (let a = 0; a < 3; a++) p[v * 3 + a] += normals[v * 3 + a] * (e[v] + 0.15);
-  return buildSdf(p, b.tris, 1);
+  return area;
 }
 
 /** Spreads the folds of a tucked top evenly round the waist, flat at the waistband and looser further up. */
@@ -147,6 +130,44 @@ function smoothTuck(m: GarmentMesh, x: Float32Array, skin: Sdf, waist: number) {
   settle();
 }
 
+interface Worn extends DressedGarment, Layer { tucked: boolean; padded: boolean; legs: boolean }
+
+/** From the outside in: every garment goes just below the cloth that covers it. Only a hood lies on top. */
+function stack(asset: BodyAsset, b: BodyMesh, skin: Sdf, done: Worn[]) {
+  for (let i = done.length - 2; i >= 0; i--) {
+    const g = done[i], hood = outsideMask(g.mesh);
+    // Trousers go over the body of a tucked shirt, but not over its sleeves.
+    for (const legs of [true, false]) {
+      const outer = done.slice(i + 1).filter((c) => c.legs === legs); if (!outer.length) continue;
+      const area = closeGaps(asset, Uint8Array.from({ length: asset.verts }, (_, v) => (outer.some((c) => c.near[v] >= 0) ? 1 : 0)));
+      const under = Uint8Array.from({ length: g.mesh.n }, (_, p) => { const t = closestTri(skin, g.x[p * 3], g.x[p * 3 + 1], g.x[p * 3 + 2]); return t < 0 ? 2 : area[b.tris[t]] & area[b.tris[t + 1]] & area[b.tris[t + 2]]; });
+      layUnder(g.mesh, g.x, outer, skin, legs ? g.mesh.zone.map((z) => (z === 1 ? 0 : 1)) : hood, under).forEach((c, t) => { if (c) g.covered[t] = 1; });
+    }
+    if (hood.includes(1)) liftHood(b, skin, g, hood, done.slice(i + 1));
+  }
+  if (done.length > 1) inSight({ x: b.pos, tris: b.tris }, done.map((g) => ({ x: g.x, tris: g.mesh.tris, covered: g.covered }))).forEach((seen, i) => { const g = done[i]; for (let t = 0; t < seen.length; t++) if (!seen[t]) g.covered[t] = 1; });
+}
+
+/** Lays a hood over the collar and the back of the garments worn over it. */
+function liftHood(b: BodyMesh, skin: Sdf, g: Worn, hood: Uint8Array, outer: Worn[]) {
+  const s = new Float64Array(4), m = g.mesh, lift = new Float32Array(m.n);
+  for (let p = 0; p < m.n; p++) if (hood[p]) {
+    const k = p * 3, t = closestTri(skin, g.x[k], g.x[k + 1], g.x[k + 2]); if (t < 0) continue;
+    let top = -1; for (const c of outer) for (let e = 0; e < 3; e++) { const d = c.far[b.tris[t + e]]; if (d >= 0) top = Math.max(top, d + (c.padded ? PADDING : 0) + 0.35); }
+    // Whatever lies lower goes up. The folds of the hood keep their order: 0 ends up at `top`, `top` + 1 stays where it is.
+    sampleSdf(skin, g.x[k], g.x[k + 1], g.x[k + 2], s); const d = Math.max(0, s[0]); if (top > 0 && d < top + 1) lift[p] = top + d / (top + 1) - d;
+  }
+  for (let r = 0; r < 5; r++) {
+    const sum = new Float32Array(m.n), n = new Uint8Array(m.n);
+    for (let e = 0; e < m.ea.length; e++) { const a = m.ea[e], c = m.eb[e]; if (hood[a] && hood[c]) { sum[a] += lift[c]; n[a]++; sum[c] += lift[a]; n[c]++; } }
+    for (let p = 0; p < m.n; p++) if (n[p]) lift[p] = Math.max(lift[p], (sum[p] / n[p]) * 0.95);
+  }
+  for (let p = 0; p < m.n; p++) if (lift[p]) {
+    const k = p * 3; sampleSdf(skin, g.x[k], g.x[k + 1], g.x[k + 2], s); const l = Math.hypot(s[1], s[2], s[3]); if (l > 0.3) for (let a = 0; a < 3; a++) g.x[k + a] += (s[1 + a] / l) * lift[p];
+  }
+  for (const c of outer) underHood(c.mesh, c.x, m, g.x, hood, skin).forEach((v, t) => { if (v) c.covered[t] = 1; });
+}
+
 export function dress(asset: BodyAsset, b: BodyMesh, items: GarmentInput[], o: DressOptions = {}): Dressed {
   const h = o.spacing ?? 1.6, frames = o.frames ?? 105, substeps = o.substeps ?? 14;
   const f: BodyFrame = bodyFrame(asset, b), skin = buildSdf(b.pos, b.tris, 1), normals = bodyNormals(b), verts = asset.verts;
@@ -157,7 +178,7 @@ export function dress(asset: BodyAsset, b: BodyMesh, items: GarmentInput[], o: D
   const order = [...items].sort((a, c) => (a.tucked && waist !== null ? 0.5 : a.layer) - (c.tucked && waist !== null ? 0.5 : c.layer));
   // How far clothes may push the next layer outwards. A shirt tucked into a waistband is pressed flat there and only billows above it.
   const most = Float32Array.from({ length: verts }, (_, v) => (waist !== null && order.some((i) => i.tucked) ? clamp((b.pos[v * 3 + 1] - waist - 1.5) * 0.6, 0.5, 6) : 6));
-  const extent = new Float32Array(verts), hands = f.hand.reach.slice(), done: (DressedGarment & Layer & { tucked: boolean })[] = [], keep = o.bodyKey === undefined ? undefined : o.layers;
+  const extent = new Float32Array(verts), hands = f.hand.reach.slice(), done: Worn[] = [], keep = o.bodyKey === undefined ? undefined : o.layers;
   let step = 0, key = JSON.stringify([o.bodyKey, o.shoes ?? null, h, frames, substeps]);
   for (const g of order) {
     const fabric = FABRICS[g.fabric], tucked = !!g.tucked && waist !== null && g.cut.kind === 'top';
@@ -167,7 +188,7 @@ export function dress(asset: BodyAsset, b: BodyMesh, items: GarmentInput[], o: D
     key += JSON.stringify([g.cut, g.fabric, cinch ?? null]);
     let layer = keep?.get(key);
     if (!layer) {
-      const collider = extent.some((e) => e > 0) ? grownSdf(asset, b, normals, extent, most) : cloneSdf(skin);
+      const collider = extent.some((e) => e > 0) ? grownSdf(asset, b, normals, extent, { most }) : cloneSdf(skin);
       if (shoes) addToSdf(collider, shoes.shell.pos, shoes.shell.tris);
       addHands(collider, f.hand, hands);
       const sim: SimOptions = { frames, substeps, floor, cinch, onFrame: (i) => o.onProgress?.((step + (i + 1) / frames) / order.length) };
@@ -176,7 +197,7 @@ export function dress(asset: BodyAsset, b: BodyMesh, items: GarmentInput[], o: D
       else { const t = g.cut.kind === 'bottom' ? buildBottom(f, g.cut.spec, h) : buildSkirt(f, g.cut.spec, h); mesh = t.mesh; sim.attach = t.attach; sim.side = t.side; }
       sim.lift = mesh.lift;
       const x = simulate(mesh, mesh.x0.slice(), collider, fabric, sim);
-      layer = { mesh, x, strain: strain(mesh, x), ...coverage(asset, b, skin, x, outsideMask(mesh)) };
+      layer = { mesh, x, strain: strain(mesh, x), ...coverage(asset, b, skin, f.arms, mesh, x, g.cut.kind !== 'top') };
       keep?.set(key, layer);
     }
     const { near, far } = layer;
@@ -184,46 +205,20 @@ export function dress(asset: BodyAsset, b: BodyMesh, items: GarmentInput[], o: D
     for (let v = 0; v < verts; v++) if (far[v] >= 0 && !f.hand.skin[v]) {
       extent[v] = Math.max(extent[v], Math.min(far[v], tucked ? most[v] : 6) + fabric.thickness * 0.5);
     }
-    done.push({ ...layer, tucked, id: g.id, x: layer.x.slice(), gap: new Float32Array(layer.mesh.n) });
+    done.push({ ...layer, tucked, padded: !!g.padded, legs: g.cut.kind !== 'top', id: g.id, x: layer.x.slice(), gap: new Float32Array(layer.mesh.n), covered: new Uint8Array(layer.mesh.tris.length / 3) });
     o.onProgress?.(++step / order.length);
   }
-  // Pull inner layers just below the cloth that covers them, and lay hoods and collars on top.
-  const s = new Float64Array(4);
-  done.forEach((g, i) => {
-    if (g.tucked) smoothTuck(g.mesh, g.x, skin, waist!);
-    const over = outsideMask(g.mesh);
-    for (const outer of done.slice(i + 1)) { const sleeve = [2, 3].map((z) => new Tube(f.hand, outer.x, outer.mesh.zone, z as 2 | 3)); for (let p = 0; p < g.mesh.n; p++) {
-      const k = p * 3, zone = g.mesh.zone[p];
-      if (zone > 1) {
-        // Around wrist and hand the inner sleeve simply runs inside the outer one.
-        const m = zone === 2 ? 1 : -1, tube = sleeve[zone - 2], q = tube.at(g.x[k] * m, g.x[k + 1], g.x[k + 2]), lim = tube.radius(q.t, q.a);
-        if (q.t >= Tube.START) {
-          if (lim === null || q.r <= lim - 0.35) continue;
-          const s0 = Math.max(0.2, lim - 0.35) / q.r - 1; for (let a = 0; a < 3; a++) g.x[k + a] += (f.hand.front[a] * q.f + f.hand.out[a] * q.o) * s0 * (a ? 1 : m);
-          sampleSdf(skin, g.x[k], g.x[k + 1], g.x[k + 2], s); const l = Math.hypot(s[1], s[2], s[3]); if (s[0] < 0.12 && l > 0.3) for (let a = 0; a < 3; a++) g.x[k + a] += (s[1 + a] / l) * (0.12 - s[0]);
-          continue;
-        }
-      }
-      const t = closestTri(skin, g.x[k], g.x[k + 1], g.x[k + 2]);
-      if (t < 0) continue;
-      let lo = Infinity, hi = -1;
-      for (let e = 0; e < 3; e++) { const v = b.tris[t + e]; if (outer.near[v] >= 0) { lo = Math.min(lo, outer.near[v]); hi = Math.max(hi, outer.far[v]); } }
-      if (hi < 0) continue;
-      sampleSdf(skin, g.x[k], g.x[k + 1], g.x[k + 2], s);
-      const l = Math.hypot(s[1], s[2], s[3]);
-      if (l < 0.3) continue;
-      const want = over[p] ? Math.max(s[0], hi + 0.35) : Math.min(s[0], Math.max(0.12, lo - 0.4));
-      for (let a = 0; a < 3; a++) g.x[k + a] += (s[1 + a] / l) * (want - s[0]);
-    } }
-  });
-  const hidden = new Uint8Array(verts), { at, nb } = neighbours(asset);
+  for (const g of done) if (g.tucked) smoothTuck(g.mesh, g.x, skin, waist!);
+  stack(asset, b, skin, done);
+  const s = new Float64Array(4), hidden = new Uint8Array(verts), { at, nb } = neighbours(asset);
   for (const g of done) {
     for (let p = 0; p < g.mesh.n; p++) { sampleSdf(skin, g.x[p * 3], g.x[p * 3 + 1], g.x[p * 3 + 2], s); g.gap[p] = s[0]; }
     for (let v = 0; v < verts; v++) if (g.near[v] >= 0) hidden[v] = 1;
   }
   if (shoes) { const top = Math.max(...Array.from(shoes.shell.pos).filter((_, i) => i % 3 === 1)) - 2.5; for (let v = 0; v < verts; v++) if (b.pos[v * 3 + 1] < Math.min(top, 9)) hidden[v] = 1; }
   // Keep the skin next to hems, cuffs and necklines where it is: only skin well inside a garment is hidden.
+  closeGaps(asset, hidden);
   for (let r = 0; r < 2; r++) { const old = hidden.slice(); for (let v = 0; v < verts; v++) if (old[v]) for (let q = at[v]; q < at[v + 1]; q++) if (!old[nb[q]]) { hidden[v] = 0; break; } }
-  return { garments: items.map((i) => { const { id, mesh, x, strain: st, gap } = done.find((d) => d.id === i.id)!; return { id, mesh, x, strain: st, gap }; }), shoes, hidden };
+  return { garments: items.map((i) => { const { id, mesh, x, strain: st, gap, covered } = done.find((d) => d.id === i.id)!; return { id, mesh, x, strain: st, gap, covered }; }), shoes, hidden };
 }
 const cloneSdf = (s: Sdf): Sdf => ({ ...s, d: s.d.slice() });

@@ -97,12 +97,12 @@ export function garmentsFor(items: LookItem[], products: Products): { garments: 
   for (const i of items) {
     const p = products.get(i.productId)!, info = CATEGORY[p.category], row = p.sizes.find((s) => s.label === i.size) ?? p.sizes[0];
     if (info.tryOn === 'shoes') shoes = p.construction.shoe ?? { style: 'sneaker' };
-    if (info.tryOn === 'drape') garments.push({ id: p.id, cut: cutFor(fitProduct(p), row).cut, fabric: p.fabric, layer: info.layer, ...(i.tucked && hasBottom && info.slot === 'top' ? { tucked: true } : {}) });
+    if (info.tryOn === 'drape') garments.push({ id: p.id, cut: cutFor(fitProduct(p), row).cut, fabric: p.fabric, layer: info.layer, ...(i.tucked && hasBottom && info.slot === 'top' ? { tucked: true } : {}), ...(p.look?.details?.includes('quilted') ? { padded: true } : {}) });
   }
   return { garments: garments.sort((a, b) => a.layer - b.layer), shoes };
 }
 
-const RENDER_VERSION = 2; // raise when the engine changes in a way that makes old results wrong
+const RENDER_VERSION = 3; // raise when the engine changes in a way that makes old results wrong
 /** `only` leaves out everything except the chosen piece. `again` asks for a new picture although there is one already: AI pictures differ each time, the 3D result does not. */
 export async function startRender(userId: string, s: Session, kind: '3d' | 'photo', { only = false, again = false }: { only?: boolean; again?: boolean } = {}): Promise<Job> {
   limit(`render:${userId}`, 60, 60);

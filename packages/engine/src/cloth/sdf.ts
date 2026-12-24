@@ -49,10 +49,15 @@ function pointTri2(px: number, py: number, pz: number, P: Float32Array, a: numbe
   return x * x + y * y + z * z;
 }
 
-export function buildSdf(P: Float32Array, T: Uint16Array | Uint32Array, h = 1, yMin = -Infinity): Sdf {
+/**
+ * Distance field of a mesh on a grid with `h` cm between its points. `yMin` leaves out everything below that height.
+ * `overlaps` is for a mesh that may run through itself, like a body that was grown by a layer of clothes and now overlaps in
+ * every hollow: surfaces inside of it are ignored, or the next garment would get caught on them.
+ */
+export function buildSdf(P: Float32Array, T: Uint16Array | Uint32Array, h = 1, { yMin = -Infinity, overlaps = false } = {}): Sdf {
   const lo: V3 = [Infinity, Infinity, Infinity], hi: V3 = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < P.length; i += 3) for (let a = 0; a < 3; a++) {
-    if (P[Math.floor(i / 3) * 3 + 1] < yMin) continue;
+    if (P[i + 1] < yMin) continue;
     if (P[i + a] < lo[a]) lo[a] = P[i + a];
     if (P[i + a] > hi[a]) hi[a] = P[i + a];
   }
@@ -63,38 +68,58 @@ export function buildSdf(P: Float32Array, T: Uint16Array | Uint32Array, h = 1, y
   const d2 = new Float32Array(N).fill(Infinity), tri = new Int32Array(N).fill(-1);
   const inside = new Uint8Array(N);
   let queue: number[] = [];
-  // 1. Exact distances right next to the surface, plus parity along x for the sign.
-  const hits: number[][] = Array.from({ length: ny * nz }, () => []);
+  /** Grid points next to a triangle, from the lowest to the highest along one axis. */
+  const span = (a: number, b: number, c: number, k: number, n: number) => [Math.max(0, Math.floor((Math.min(P[a + k], P[b + k], P[c + k]) - origin[k]) / h)), Math.min(n - 1, Math.ceil((Math.max(P[a + k], P[b + k], P[c + k]) - origin[k]) / h))];
+  // 1. The inside. Rays run along x through every (y, z) node and count how often they go in and out, so that places where the
+  //    mesh overlaps itself are inside, too. The tiny offset avoids hitting edges exactly.
+  const hits: [x: number, way: 1 | -1][][] = Array.from({ length: ny * nz }, () => []);
   for (let t = 0; t < T.length; t += 3) {
     const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3;
     if (Math.max(P[a + 1], P[b + 1], P[c + 1]) < yMin) continue;
-    const box = [0, 1, 2].map((k) => [Math.min(P[a + k], P[b + k], P[c + k]) - origin[k], Math.max(P[a + k], P[b + k], P[c + k]) - origin[k]]);
-    const i0 = Math.max(0, Math.floor(box[0][0] / h)), i1 = Math.min(nx - 1, Math.ceil(box[0][1] / h));
-    const j0 = Math.max(0, Math.floor(box[1][0] / h)), j1 = Math.min(ny - 1, Math.ceil(box[1][1] / h));
-    const k0 = Math.max(0, Math.floor(box[2][0] / h)), k1 = Math.min(nz - 1, Math.ceil(box[2][1] / h));
-    for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const id = i + j * sy + k * sz;
-      const q = pointTri2(origin[0] + i * h, origin[1] + j * h, origin[2] + k * h, P, a, b, c);
-      if (q < d2[id]) { if (tri[id] < 0) queue.push(id); d2[id] = q; tri[id] = t; }
-    }
-    // Rays run along x at every (y, z) node; the tiny offset avoids hitting edges exactly.
     const ay = P[a + 1] - origin[1], az = P[a + 2] - origin[2], by = P[b + 1] - origin[1], bz = P[b + 2] - origin[2], cy = P[c + 1] - origin[1], cz = P[c + 2] - origin[2];
     const area = (by - ay) * (cz - az) - (cy - ay) * (bz - az);
     if (Math.abs(area) < 1e-9) continue;
+    const [j0, j1] = span(a, b, c, 1, ny), [k0, k1] = span(a, b, c, 2, nz);
     for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) {
       const y = j * h + 0.000713, z = k * h + 0.000397;
       const u = ((y - ay) * (cz - az) - (cy - ay) * (z - az)) / area, v = ((by - ay) * (z - az) - (y - ay) * (bz - az)) / area;
       if (u < 0 || v < 0 || u + v > 1) continue;
-      hits[j + k * ny].push(P[a] + u * (P[b] - P[a]) + v * (P[c] - P[a]) - origin[0]);
+      hits[j + k * ny].push([P[a] + u * (P[b] - P[a]) + v * (P[c] - P[a]) - origin[0], area < 0 ? 1 : -1]);
     }
   }
   for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) {
     const r = hits[j + k * ny];
     if (r.length < 2) continue;
-    r.sort((a, b) => a - b);
-    for (let q = 0; q + 1 < r.length; q += 2) for (let i = Math.ceil(r[q] / h); i <= Math.min(nx - 1, Math.floor(r[q + 1] / h)); i++) inside[i + j * sy + k * sz] = 1;
+    r.sort((a, b) => a[0] - b[0]);
+    for (let q = 0, n = 0; q + 1 < r.length; q++) {
+      n += r[q][1];
+      if (n) for (let i = Math.ceil(r[q][0] / h); i <= Math.min(nx - 1, Math.floor(r[q + 1][0] / h)); i++) inside[i + j * sy + k * sz] = 1;
+    }
   }
-  // 2. Spread the closest triangle outwards, ring by ring, until the band is filled.
+  /** Is the cell around a point (from the origin, in cm) inside with all its corners? */
+  const solid = (x: number, y: number, z: number) => {
+    const o = Math.floor(x / h) + Math.floor(y / h) * sy + Math.floor(z / h) * sz;
+    return !!(inside[o] && inside[o + sx] && inside[o + sy] && inside[o + sx + sy] && inside[o + sz] && inside[o + sx + sz] && inside[o + sy + sz] && inside[o + sx + sy + sz]);
+  };
+  /** Does a triangle lie inside, with the mesh on both of its sides? */
+  const buried = (a: number, b: number, c: number) => {
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = (1.2 * h) / (Math.hypot(nx, ny, nz) || 1);
+    const [x, y, z] = [0, 1, 2].map((k) => (P[a + k] + P[b + k] + P[c + k]) / 3 - origin[k]);
+    return solid(x + nx * l, y + ny * l, z + nz * l) && solid(x - nx * l, y - ny * l, z - nz * l);
+  };
+  // 2. Exact distances right next to the surface.
+  for (let t = 0; t < T.length; t += 3) {
+    const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3;
+    if (Math.max(P[a + 1], P[b + 1], P[c + 1]) < yMin || (overlaps && buried(a, b, c))) continue;
+    const [i0, i1] = span(a, b, c, 0, nx), [j0, j1] = span(a, b, c, 1, ny), [k0, k1] = span(a, b, c, 2, nz);
+    for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const id = i + j * sy + k * sz;
+      const q = pointTri2(origin[0] + i * h, origin[1] + j * h, origin[2] + k * h, P, a, b, c);
+      if (q < d2[id]) { if (tri[id] < 0) queue.push(id); d2[id] = q; tri[id] = t; }
+    }
+  }
+  // 3. Spread the closest triangle outwards, ring by ring, until the band is filled.
   const band2 = BAND * BAND;
   const steps = [sx, -sx, sy, -sy, sz, -sz];
   for (let ring = 0; queue.length && ring < BAND / h + 3; ring++) {

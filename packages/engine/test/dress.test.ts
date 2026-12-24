@@ -1,8 +1,9 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildSdf, sampleSdf } from '../src/cloth/sdf.ts';
-import { handShape, Tube } from '../src/garment/hand.ts';
+import { handShape } from '../src/garment/hand.ts';
 import { cutFor, decodeHidden, dress, encodeDressed, readGlb, type Dressed, type FitProduct, type GarmentInput, type Layer } from '../src/index.ts';
-import { asset, JEANS, man, solver, TEE } from './helpers.ts';
+import { asset, JEANS, look, man, solver, TEE } from './helpers.ts';
+import { Tube } from './tube.ts';
 
 const body = solver.mesh(man.shape), quick = { spacing: 2.2, frames: 60, substeps: 12 };
 const tee = (size: number, tucked = false) => ({ id: 'tee', layer: 2, fabric: TEE.fabric, cut: cutFor(TEE, TEE.sizes[size]).cut, tucked });
@@ -71,5 +72,68 @@ describe('sleeves and hands', () => {
     const d = dress(asset, body, [long('shirt', 2, 68, 12), long('coat', 3, 66, 17, 62, true)], quick), [shirt, coat] = d.garments, outer = new Tube(hand, coat.x, coat.mesh.zone, 2);
     let inside = 0, all = 0; for (const p of sleeve(shirt)) { const lim = outer.radius(p.t, p.a); if (lim === null) continue; all++; if (p.r <= lim + 0.3) inside++; }
     expect(all).toBeGreaterThan(20); expect(inside / all).toBeGreaterThan(0.97);
+  });
+});
+
+describe('layers', () => {
+  const HOODIE: FitProduct = { category: 'hoodie', fit: 'relaxed', fabric: 'fleece', sizes: [{ label: 'M', garment: { chest: 60, length: 70, shoulder: 52, sleeve: 63, cuff: 9 } }] };
+  const JACKET: FitProduct = { category: 'jacket', fit: 'relaxed', fabric: 'nylon', construction: { neck: 'stand', open: true, ribHem: 4, ribCuff: 4 }, sizes: [{ label: 'M', garment: { chest: 66, length: 98, shoulder: 54, sleeve: 65, cuff: 12 } }] }; // long and open: legs and shirt show in front
+  const wear = (id: string, layer: number, p: FitProduct, more: Partial<GarmentInput> = {}): GarmentInput => ({ id, layer, fabric: p.fabric, cut: cutFor(p, p.sizes[0]).cut, ...more });
+  const VIEWS = Array.from({ length: 12 }, (_, i): [number, number] => [(i / 6) * Math.PI, i % 2 ? 0.35 : 0]), of = (d: Dressed, id: string) => d.garments.find((g) => g.id === id)!;
+  const panels = (g: Dressed['garments'][number], name: RegExp) => Array.from(g.covered, (c, t) => (name.test(g.mesh.panels[g.mesh.panel[g.mesh.rtris[t * 3]]].name) ? c : -1)).filter((c) => c >= 0);
+  let d: Dressed, padded: Dressed;
+  beforeAll(() => { const kept = new Map<string, Layer>(), o = { ...quick, layers: kept, bodyKey: 'man' }; d = dress(asset, body, [jeans, wear('hoodie', 2, HOODIE), wear('jacket', 3, JACKET)], o); padded = dress(asset, body, [jeans, wear('hoodie', 2, HOODIE), wear('jacket', 3, JACKET, { padded: true })], o); });
+
+  it('shows nothing of a hoodie through the jacket over it', () => {
+    const inner = of(d, 'hoodie'), outer = of(d, 'jacket'), hood = Uint8Array.from(inner.covered, (c, t) => (c || inner.mesh.panels[inner.mesh.panel[inner.mesh.rtris[t * 3]]].name === 'hood' ? 1 : 0));
+    let through = 0, jacket = 0;
+    for (const [yaw, up] of VIEWS) {
+      const a = look({ x: inner.x, tris: inner.mesh.tris, skip: hood }, yaw, up), b = look({ x: outer.x, tris: outer.mesh.tris, skip: outer.covered, outside: true }, yaw, up);
+      for (let i = 0; i < a.length; i++) { if (b[i] > -Infinity) jacket++; if (a[i] > b[i] && a[i] < b[i] + 3) through++; }
+    }
+    expect(jacket / VIEWS.length).toBeGreaterThan(3000); expect(through / VIEWS.length).toBeLessThan(1);
+  });
+  it('leaves out only cloth that nobody can see', () => {
+    for (const inner of [of(d, 'hoodie'), of(d, 'jeans')]) {
+      let holes = 0; expect(inner.covered.filter((c) => c).length).toBeGreaterThan(inner.covered.length * 0.15);
+      for (const [yaw, up] of VIEWS) {
+        const all = d.garments.map((g) => look({ x: g.x, tris: g.mesh.tris, skip: g.covered }, yaw, up)), missing = look({ x: inner.x, tris: inner.mesh.tris, skip: inner.covered.map((c) => 1 - c) }, yaw, up);
+        const skin = look({ x: body.pos, tris: Uint32Array.from(body.tris) }, yaw, up);
+        for (let i = 0; i < missing.length; i++) if (missing[i] > -Infinity && all.every((z) => z[i] < missing[i] - 3) && skin[i] < missing[i]) holes++;
+      }
+      expect(holes / VIEWS.length).toBeLessThan(2);
+    }
+  });
+  it('lays the hood over the jacket and hides the collar under it', () => {
+    expect(panels(of(d, 'hoodie'), /^hood$/).every((c) => c === 0)).toBe(true);
+    expect(panels(of(d, 'jacket'), /^(front|back|sleeve)/).every((c) => c === 0)).toBe(true); expect(panels(of(d, 'jacket'), /^stand$/)).toContain(1);
+    const height = (g: Dressed) => mean(Array.from(of(g, 'hoodie').gap).filter((_, i) => hoods.has(i))), m = of(d, 'hoodie').mesh, hoods = new Set(Array.from({ length: m.rn }, (_, i) => i).filter((i) => m.panels[m.panel[i]].name === 'hood').map((i) => m.particle[i]));
+    expect(height(padded)).toBeGreaterThan(height(d) + 0.5);
+  });
+  it('tucks the body of a shirt into trousers and leaves its sleeves alone', () => {
+    const kept = new Map<string, Layer>(), shirt = of(dress(asset, body, [jeans, wear('shirt', 2, HOODIE, { tucked: true })], { ...quick, layers: kept, bodyKey: 'man' }), 'shirt'), raw = [...kept.values()].find((l) => l.mesh === shirt.mesh)!;
+    let torso = 0, sleeves = 0; for (let i = 0; i < shirt.mesh.n; i++) { const moved = Math.hypot(...[0, 1, 2].map((a) => shirt.x[i * 3 + a] - raw.x[i * 3 + a])); if (shirt.mesh.zone[i] > 1) sleeves += moved; else torso += moved; }
+    expect(torso).toBeGreaterThan(1); expect(sleeves).toBe(0);
+  });
+});
+
+describe('shoes', () => {
+  it.each(['runner', 'sneaker', 'boot'] as const)('lets long trousers fall over a %s', (style) => {
+    const wide: FitProduct = { ...JEANS, fit: 'relaxed', sizes: [{ label: 'L', garment: { waist: 42, hip: 54, rise: 28, inseam: 88, thigh: 33, hem: 24 } }] };
+    const d = dress(asset, body, [{ id: 'wide', layer: 1, fabric: wide.fabric, cut: cutFor(wide, wide.sizes[0]).cut }], { ...quick, shoes: { style } }), g = d.garments[0], shoe = { x: d.shoes!.pos, tris: d.shoes!.tris }; let through = 0;
+    for (let i = 0; i < 12; i++) {
+      const [yaw, up] = [(i / 6) * Math.PI, i % 2 ? 0.35 : 0.05], a = look(shoe, yaw, up), b = look({ x: g.x, tris: g.mesh.tris, outside: true }, yaw, up);
+      for (let k = 0; k < a.length; k++) if (a[k] > b[k] && a[k] < b[k] + 2) through++;
+    }
+    expect(through / 12).toBeLessThan(1);
+  });
+});
+
+describe('distance field', () => {
+  it('treats a mesh that overlaps itself as one solid', () => {
+    const box = (x0: number, x1: number) => { const P = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [i & 1 ? x1 : x0, i & 2 ? 20 : 0, i & 4 ? 20 : 0]), T = [0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5]; return { P: P.flat(), T }; };
+    const a = box(0, 14), b = box(8, 24), P = Float32Array.from([...a.P, ...b.P]), T = Uint16Array.from([...a.T, ...b.T.map((i) => i + 8)]), at = (overlaps: boolean, x: number) => { const s = new Float64Array(4); sampleSdf(buildSdf(P, T, 1, { overlaps }), x, 10, 10, s); return s[0]; };
+    expect(at(true, -3)).toBeCloseTo(3, 1); expect(at(true, 11)).toBeLessThan(-6); // well inside of both boxes
+    expect(at(false, 9)).toBeCloseTo(-1, 1); // otherwise the hidden end of the second box counts as a surface
   });
 });

@@ -39,7 +39,7 @@ if (!isMainThread) {
   const solver = new BodySolver(parseBodyAsset(readFileSync(path.join(assets, 'body.bin'))));
   parentPort!.on('message', (name: string) => {
     const s = SHOTS.find((q) => q.name === name)!, solved = solver.solve(s.who.input), body = solver.mesh(solved.shape), all = pieces(s), shoe = all.find((q) => q.p.category === 'shoes');
-    const garments = all.filter((q) => CATEGORY[q.p.category].tryOn === 'drape').map((q) => { const label = q.size ?? fitReport(q.p, solved, 'as-designed').recommended, row = q.p.sizes.find((r) => r.label === label) ?? q.p.sizes[1]; return { id: q.item.id, cut: cutFor(q.p, row).cut, fabric: q.p.fabric, layer: CATEGORY[q.p.category].layer, ...(s.tucked && CATEGORY[q.p.category].slot === 'top' ? { tucked: true } : {}) }; }).sort((a, b) => a.layer - b.layer);
+    const garments = all.filter((q) => CATEGORY[q.p.category].tryOn === 'drape').map((q) => { const label = q.size ?? fitReport(q.p, solved, 'as-designed').recommended, row = q.p.sizes.find((r) => r.label === label) ?? q.p.sizes[1]; return { id: q.item.id, cut: cutFor(q.p, row).cut, fabric: q.p.fabric, layer: CATEGORY[q.p.category].layer, ...(s.tucked && CATEGORY[q.p.category].slot === 'top' ? { tucked: true } : {}), padded: q.item.look?.details?.includes('quilted') }; }).sort((a, b) => a.layer - b.layer);
     parentPort!.postMessage({ name, shape: solved.shape, file: garments.length || shoe ? encodeDressed(dress(solver.asset, body, garments, { shoes: (shoe?.p.construction?.shoe as ShoeSpec) ?? null, spacing: 1.5, frames: 120 }), {}) : null });
   });
 } else {
