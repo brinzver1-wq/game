@@ -38,10 +38,13 @@ export function common(notes) {
 /** When an event has happened: at the time it names, else for results after the US close, for the rest around noon in New York. */
 export function happened(x) { const m = /(\d{1,2}):(\d\d)/.exec(x.e); return nyAt(x.d, m ? +m[1] + m[2] / 60 : own(x.e) ? 16.4 : 11); }
 
+/** What was decided after a text was written, although the text speaks of it: it may still wait for it. */
+export const overtaken = (facts, at, parts) => { const t = parts.filter(Boolean).join('\n').toLowerCase(); return (facts || []).filter(f => f.at > at && f.k.some(k => t.includes(k.toLowerCase()))); };
+
 const PACE = { core: 22, pick: 30, rest: 60 };                                                 // hours that count as one point
 const WIDE = new Set(['NQ', 'ES', 'YM', 'RTY', 'GC', 'US10Y', 'DXY', 'EURUSD', 'VIX']);      // these live from the data of the whole economy
 /**
- * N: the notes. x: { now, px, then: the price when the briefing was written, vol: a year’s volatility, heads: headlines, macro: from common(), pick: on the weekly list }.
+ * N: the notes. x: { now, px, then: the price when the briefing was written, vol: a year’s volatility, heads: headlines, macro: from common(), pick: on the weekly list, facts: what has been decided }.
  * Returns { score, why, proj }: points, the reasons in words, and what speaks for new projections.
  */
 export function need(sym, N, x) {
@@ -56,10 +59,12 @@ export function need(sym, N, x) {
   if (mine.length) { score += 1.2; why.push(`happened: ${mine.map(n => n.e).join('; ')}`); }
   if (all.length) { score += WIDE.has(sym.s) ? 0.9 : 0.2; if (WIDE.has(sym.s)) why.push(`happened: ${all.map(n => n.e).join('; ')}`); }
   const gone = crossed(B.points, x.px); score += Math.min(3, gone.length) * 0.15; if (gone.length) why.push(gone.join(', '));
+  const late = overtaken(x.facts, at, [B.bottom, ...B.points, ...(B.next || []).map(n => `${n.e} ${n.note || ''}`), ...(B.news || []).map(n => n.h)]), open = overtaken(x.facts, pAt, [...['m1', 'm6', 'y1'].map(k => P[k].why), ...P.up, ...P.down, P.flip]);
+  if (late.length) { score += 0.6; why.push(`decided since the text: ${late.map(f => f.t).join(' ')}`); }
   if (hours > 20) why.push(`${Math.round((x.now - at) / 36e5)} hours old`);
   const month = x.vol * Math.sqrt(21 / 252), move = Math.log(x.px / P.px), old = (x.now - pAt) / 864e5;
-  const proj = mine.some(n => own(n.e) && happened(n) > pAt) ? 'results are out' : x.px <= P.m1.bear || x.px >= P.m1.bull ? 'the price has left the one-month range' : Math.abs(move) > month * 0.5 ? `the price has moved ${((x.px / P.px - 1) * 100).toFixed(1)}%` : old > 10 ? `${Math.round(old)} days old` : '';
-  return { score: score + (proj ? 0.2 : 0), why, proj };
+  const proj = mine.some(n => own(n.e) && happened(n) > pAt) ? 'results are out' : x.px <= P.m1.bear || x.px >= P.m1.bull ? 'the price has left the one-month range' : Math.abs(move) > month * 0.5 ? `the price has moved ${((x.px / P.px - 1) * 100).toFixed(1)}%` : open.length ? `they still wait for something that has been decided: ${open.map(f => f.t).join(' ')}` : old > 10 ? `${Math.round(old)} days old` : '';
+  return { score: score + (open.length ? 0.7 : proj ? 0.2 : 0), why, proj };
 }
 
 // ---------------------------------------------------------------- the whole page

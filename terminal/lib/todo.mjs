@@ -26,6 +26,13 @@ export function markets(Q, daily, skip) {
   })].join('\n');
 }
 
+/** What has been decided and concerns many symbols, and what comes next for all of them. W: the weekly list, which is looked through before every trading day. */
+export const stands = (W, now) => [
+  `## What stands for all texts, from ${nyClock(time(W.at))}`, ...(W.facts || []).map(f => `- Since ${f.d}: ${f.t}`),
+  `- Ahead: ${W.cal.filter(c => nyAt(c.t.slice(0, 10), +c.t.slice(11, 13) + +c.t.slice(14, 16) / 60) > now).map(c => `${c.t.slice(0, 10)} ${c.name}${c.exp ? ` (${c.exp})` : ''}`).join('; ')}.`,
+  `- Themes of the week: ${W.themes.map(t => t.h).join('; ')}.`,
+].join('\n');
+
 /** x: { N, q, daily, five, facts, heads, at, need } */
 export function noteTodo(sym, x) {
   const { N, need } = x, B = N.brief, P = N.proj, f = v => dollars(sym, v), at = time(B.at), heads = wire(x.heads, at, 6, x.seen);
@@ -40,8 +47,8 @@ export function noteTodo(sym, x) {
     'next:', ...B.next.map(n => `- ${n.d}: ${n.e}. ${n.note || ''}${happened(n) <= x.at ? ' [has happened]' : ''}`),
     'news (number, day, effect, headline):', ...B.news.map((n, i) => `${i + 1}. ${n.d} (${n.imp > 0 ? '+1' : n.imp}) ${n.h}`),
     '', `### Projections from ${nyClock(time(P.at))}, at a price of ${f(P.px)}${need?.proj ? `. WRITE NEW ONES: ${need.proj}` : '. Leave them, unless the news changes the outlook'}`,
-    ...['m1', 'm6', 'y1'].map(k => cases(k) + (need?.proj ? `. ${P[k].why}` : '')),
-    ...(need?.proj ? [`up: ${P.up.join('; ')}`, `down: ${P.down.join('; ')}`, `sources: ${P.src.map(s => `${s.t} ${s.url}`).join(' ; ')}`] : []), `flip: ${P.flip}`,
+    ...['m1', 'm6', 'y1'].map(k => cases(k) + (need?.proj || k === 'm1' ? `. ${P[k].why}` : '')),
+    `up: ${P.up.join('; ')}`, `down: ${P.down.join('; ')}`, ...(need?.proj ? [`sources: ${P.src.map(s => `${s.t} ${s.url}`).join(' ; ')}`] : []), `flip: ${P.flip}`,
     '', '### Headlines since that text', ...(heads.length ? heads : ['- none']),
   ].filter(l => l !== undefined && l !== false && l !== 0 && l !== null).join('\n');
 }
@@ -52,6 +59,7 @@ export function weekTodo(kind, x) {
   const days = []; for (let t = nyAt(ny(now).day, 12); days.length < 6; t += 864e5) { const d = ny(t).day; if (trades(d)) days.push(d); }
   out.push(`## The weekly list: ${kind === 'new' ? 'write a new one for the coming week' : 'look through it before the US market opens'}`, `Now: ${nyClock(now)}. Days with US trading: ${days.join(', ')}. Written ${nyClock(at)}.`, '', `intro: ${W.intro}`, '', 'cal (New York time):');
   out.push(...W.cal.map(c => { const t = nyAt(c.t.slice(0, 10), +c.t.slice(11, 13) + +c.t.slice(14, 16) / 60); return `- ${c.t}${t < now ? ' [past]' : ''} ${c.name}${c.exp ? `, exp ${c.exp}` : ''}${c.prev ? `, prev ${c.prev}` : ''}${c.why ? `. ${c.why}` : ''}`; }));
+  out.push('', 'facts (since when, words):', ...(W.facts || []).map(f => `- ${f.d}: ${f.t} [${f.k.join(', ')}]`), ...(W.facts ? [] : ['- none yet, write them']));
   out.push('', 'themes:', ...W.themes.map(t => `- ${t.h}: ${t.b} (${t.src.map(s => `${s.t} ${s.url}`).join(' ; ')})`), '', 'picks (the 20 in order):');
   for (const p of W.picks) {
     const sym = BY_ID.get(p.s), v = px(p.s), f = z => dollars(sym, z), past = v > p.above ? ' ABOVE THE UPPER LEVEL' : v < p.below ? ' BELOW THE LOWER LEVEL' : '';

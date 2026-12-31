@@ -12,6 +12,7 @@ Search before you write: one search for each symbol, two for sentiment, all in o
 - A text stands for days: write "on Wednesday", not "today" or "yesterday".
 - No hype, no advice to buy or sell, no words about these instructions, your searches or missing data.
 - Typographic marks: ’ and “ ”, minus as −. No long dashes, no exclamation marks, no markup, no "…".
+- “What stands for all texts” is newer than the old text. Where the old text, its dates, its news or its projections still wait for something that is decided there, correct that.
 - Anthropic (ANT) makes Claude. Only published facts and analyst figures there, no judgement of your own.
 
 Write only the parts that change. What you leave out stays as it is.
@@ -28,19 +29,20 @@ Write only the parts that change. What you leave out stays as it is.
 }}
 ```
 
-- `points`: keep those that are still true. The last one always begins with "Levels:". Supports lie below the price now, resistances above it, each with its reason in brackets, all from the numbers given here.
+- `points`: keep those that are still true. The last one always begins with "Levels:". Supports lie below the price now, resistances above it, each with its reason in brackets, all from the numbers given here. While the market is open, the day’s low and high can still move, so write “Thursday’s low so far”.
 - `next`: 2 to 5 dated events ahead, only if they change. What has happened drops out by itself; say in `bottom` or `points` how it went.
 - `news+`: what really matters for this price, not every headline. `imp`: 1 helps the price, −1 hurts it, 0 mixed, written as `-1` in JSON. `news-`: numbers of old items that no longer matter. At least 4 stay, at most 8.
-- `proj` only where "WRITE NEW ONES" stands, or if the news changes the outlook: `{"m1": {"bear": 0, "base": 0, "bull": 0, "p": [28, 45, 27], "why": ""}, "m6": {…}, "y1": {…}}`, and `up`, `down` (3 each), `flip`, `src` (`[{"t": "title", "url": ""}]`) if they change. Bear and bull stay close to one standard deviation unless a dated event justifies more. Base starts from the average analyst target, cut back, and is adjusted for trend and levels. The ranges get wider with time, `p` adds up to 100. `why` names the numbers it rests on, about 320 characters.
+- `proj` only where "WRITE NEW ONES" stands, or if the news changes the outlook or decides something that a reason or a condition there still waits for: `{"m1": {"bear": 0, "base": 0, "bull": 0, "p": [28, 45, 27], "why": ""}, "m6": {…}, "y1": {…}}`, and `up`, `down` (3 each), `flip`, `src` (`[{"t": "title", "url": ""}]`) if they change. Bear and bull stay close to one standard deviation unless a dated event justifies more. Base starts from the average analyst target, cut back, and is adjusted for trend and levels. The ranges get wider with time, `p` adds up to 100. `why` names the numbers it rests on, about 320 characters.
 
 ## The text on sentiment: "mood"
 
 `{"mood": {"head": "one line, at most 70 characters", "lead": "what the score says and why, about 400 characters", "drives": [4 of {"dir": 1, "h": "", "b": "about 200 characters", "src": [{"t": "publisher", "url": ""}]}], "up": [3], "down": [3]}}`
 
-All of these every time. `dir`: 1 lifts the mood, -1 weighs on it, 0 both. `up` and `down`: events or levels one can observe that would change the score. Name the score and its change; they have to fit the numbers given here. `polls`: only surveys with a new reading, under the same name, `{"d", "name", "tone": "fear" | "neutral" | "greed", "val", "note", "src", "url"}`. One search for the reasons of the day, one for new readings of the surveys that are due.
+All of these every time. `dir`: 1 lifts the mood, -1 weighs on it, 0 both. `up` and `down`: events or levels one can observe that would change the score. Name the score and its change; they have to fit the numbers given here. `polls`: only surveys with a new reading, under the same name, `{"d", "name", "tone": "fear" | "neutral" | "greed", "val", "note", "src", "url"}`. A `note` explains the survey and does not compare it with the score of this page, which moves every hour. One search for the reasons of the day, one for new readings of the surveys that are due.
 
 ## The weekly list: "week"
 
+- `facts`: what has been decided and concerns many symbols: central bank rates, laws, trade rules and their dates, tariffs, war and oil. 6 to 10 of `{"d": "day it was decided", "t": "one or two short sentences, at most 200 characters", "k": ["words by which an old text gives itself away, such as “chip bill”"]}`. The page does not show them, but every text is written from them, so check them each time. If one changes or is missing, write all of them. Leave the others word for word.
 - `intro`: always. What drives these days and what it means for the list, about 550 characters.
 - `cal`: all events ahead if several change, `cal+` to add some: `{"t": "2027-01-08T08:30", "name": "at most 45 characters", "exp": "expected number or empty", "prev": "previous number or empty", "why": "what each outcome would do"}`, New York time.
 - `themes`: 5 to 7 of `{"h": "", "b": "about 450 characters", "src": [{"t": "", "url": ""}]}`, all of them if one changes.

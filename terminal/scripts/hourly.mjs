@@ -16,7 +16,7 @@ import { ZONES, zone, tailOf, score as moodScore } from '../public/js/moodmath.j
 import { heap } from '../lib/feeds.mjs';
 import { pick, about, matters } from '../lib/wire.mjs';
 import { need, common, fullDue, lastClose, weekDue, moodDue, trades, ny } from '../lib/due.mjs';
-import { noteTodo, weekTodo, moodTodo, markets } from '../lib/todo.mjs';
+import { noteTodo, weekTodo, moodTodo, markets, stands } from '../lib/todo.mjs';
 import { patchNote, patchWeek, patchMood } from '../lib/patch.mjs';
 import { nyClock } from '../lib/sheet.mjs';
 
@@ -117,7 +117,7 @@ async function start(files) {
 
   const { all, missing: none } = await tails(published), oldRows = Object.assign({}, ...[...got.docs].filter(([id, d]) => /^bars-/.test(id) && d.data?.base === base).map(([, d]) => d.data.b));
   for (const k of none) if (oldRows[k]) all.push([k, oldRows[k]]);
-  const M = await json(DATA + 'mood.json'), mood = M && M.at > (was?.at || 0) ? M : null, bars = pack(all), docs = [['live/quotes', { at: man.at, base, q: man.q }]];
+  const M = await json(DATA + 'mood.json'), mood = M && M.at > (was?.at || 0) ? M : null, bars = pack(all), docs = [['live/quotes', { at: man.at, base, q: man.q, runs: [...(live?.runs || []), Math.round(t0 / 6e4)].slice(-240) }]];      // runs: the minutes of the last ten days’ updates, so that a gap can be found later
   if (mood) docs.push(['live/score', { at: man.at, base, m: tailOf(mood, 40) }]);
   docs.push(['live/news', { at: man.at, base, n: wires.list }], ...bars.map((b, n) => [`live/bars-${n}`, { at: man.at, base, b }]));
   for (const id of got.docs.keys()) if (/^bars-/.test(id) && +id.slice(5) >= bars.length) docs.push(['live/' + id, { at: man.at, base, b: {} }]);      // left over from before the last new version
@@ -149,7 +149,7 @@ function priceAt(b, at) { if (!b?.n) return NaN; let i = b.n - 1; while (i > 0 &
 const statsFor = (w, s) => dailyStats(w.daily.get(s), w.Q[s].p);
 function needOf(w, sym) {
   const N = w.notes.get(sym.s), q = w.Q[sym.s]; if (!q || !w.daily.get(sym.s)) return null;
-  return need(sym, N, { now: w.now, px: outer(q), then: priceAt(w.five.get(sym.s), time(N?.brief?.at)), vol: statsFor(w, sym.s).vol, heads: w.heads[sym.s], macro: w.macro, pick: w.W?.picks.some(p => p.s === sym.s) });
+  return need(sym, N, { now: w.now, px: outer(q), then: priceAt(w.five.get(sym.s), time(N?.brief?.at)), vol: statsFor(w, sym.s).vol, heads: w.heads[sym.s], macro: w.macro, pick: w.W?.picks.some(p => p.s === sym.s), facts: w.W?.facts });
 }
 async function choose(state) {
   const w = await world(), list = SYMBOLS.map(sym => ({ s: sym.s, ...needOf(w, sym) })).filter(x => x.score >= 0).sort((a, b) => b.score - a.score);
@@ -165,7 +165,7 @@ async function choose(state) {
   if ([...names].some(s => BY_ID.has(s))) parts.push(part('A symbol'));
   if (names.has('mood')) parts.push(part('The text on sentiment'));
   if (names.has('week')) parts.push(part('The weekly list'));
-  parts.push(markets(w.Q, w.daily, names)); for (const x of state.todo) parts.push(await block(x.s, x, heard));
+  parts.push(markets(w.Q, w.daily, names)); if (w.W && !names.has('week')) parts.push(stands(w.W, w.now)); for (const x of state.todo) parts.push(await block(x.s, x, heard));
   await put(FRESH + 'todo.md', state.todo.length ? parts.join('\n\n\n') + '\n' : 'Nothing to write.\n');
   // Fresh headlines of the last hours that may matter, whatever symbol they are about. Those that stand with a text already are left out.
   const seen = new Set(heard); state.wire = Object.entries(w.heads).flatMap(([s, l]) => l.filter(n => n.t * 1000 > w.now - 2.5 * 36e5 && BY_ID.has(s) && about(BY_ID.get(s), n) && matters(n)).map(n => ({ s, ...n }))).sort((a, b) => b.t - a.t).filter(n => !seen.has(n.h) && seen.add(n.h)).slice(0, 10).map(n => `${n.s}: ${n.h} (${n.src}, ${nyClock(n.t * 1000).slice(-19, -14)})`);

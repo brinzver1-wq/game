@@ -22,6 +22,14 @@ export function gaps(b, days = 42) {
   return out.reverse().slice(0, 3);
 }
 
+/** How many daily closes in a row were higher (above zero) or lower (below zero) than the one before, up to the last bar. */
+export function streak(b) {
+  let k = 0;
+  for (let i = b.n - 1; i > 0; i--) { const d = Math.sign(b.c[i] - b.c[i - 1]); if (!d || (k && d !== Math.sign(k))) break; k += d; }
+  return k;
+}
+const row = k => (Math.abs(k) > 1 ? `${Math.abs(k)} ${k > 0 ? 'gains' : 'losses'} in a row` : k ? 'no row, the day before went the other way' : 'no row, the close is unchanged');
+
 /** q: the quote. daily, five: bars. facts: figures from the filings, if there are any. at: when the prices were saved. */
 export function sheet(sym, q, daily, five, facts, at) {
   const b = daily, n = b.n, st = dailyStats(b, q.p), f = v => fmtPrice(v, sym.dec) + (sym.unit || ''), now = b.t[n - 1], move = (a, z) => fmtMove(sym, a, z, 1);
@@ -36,7 +44,7 @@ export function sheet(sym, q, daily, five, facts, at) {
     `${sym.s} ${sym.name}: ${fmtFull(sym, q.p)}, ${move(q.p, q.pc)} on the day (it counts from ${f(q.pc)}). Last trade ${nyClock(q.t * 1000)}.${q.x ? ` Outside the session ${f(q.x)}, ${fmtPct((q.x / q.p - 1) * 100)}.` : ''}${tradeDay(sym, at / 1000) > tradeDay(sym, q.t) ? ' That was not today.' : ''}`,
     `Moves: ${Object.entries(st.ret).filter(([, v]) => v === v).map(([k, v]) => `${k} ${move(st.last, st.last / (1 + v / 100))}`).join(', ')}.`,
     `Daily averages: ${[9, 20, 100, 200].filter(k => st.ema[k] === st.ema[k]).map(k => `${k}-day ${f(st.ema[k])}`).join(', ')}. ${trend(st)}`,
-    `Last days (open, high, low, close): ${Array.from({ length: Math.min(6, n - 1) }, (_, k) => n - 1 - k).map(i => `${dayName(b.t[i], now)} ${[b.o[i], b.h[i], b.l[i], b.c[i]].map(f).join(' ')} (${move(b.c[i], b.c[i - 1])})`).join('; ')}.`,
+    `Last days (open, high, low, close): ${Array.from({ length: Math.min(6, n - 1) }, (_, k) => n - 1 - k).map(i => `${dayName(b.t[i], now)} ${[b.o[i], b.h[i], b.l[i], b.c[i]].map(f).join(' ')} (${move(b.c[i], b.c[i - 1])})`).join('; ')}. Up to ${dayName(now, now)}: ${row(streak(b))}.`,
     `Lows and highs: ${name(n - 1)} ${span(m, n - 1)}${m > 0 ? `; ${name(m - 1)} ${span(l, m - 1)}` : ''}; 52 weeks ${f(st.lo)} (${dayName(st.loAt, now, false)}) to ${f(st.hi)} (${dayName(st.hiAt, now, false)}); highest ever here ${f(b.h[top])} (${dayName(b.t[top], now, false)}).`,
     G.length > 0 && `Open price gaps: ${G.map(([t, a, z]) => `${dayName(t, now, false)} between ${f(a)} and ${f(z)}`).join('; ')}.`,
     P && `Last ${sym.isin ? 'year' : '60 days'}: ${sym.byTime ? 'the price stood longest at' : 'most traded price'} ${f(P.poc)}, value area ${f(P.val)} to ${f(P.vah)}.`,

@@ -73,8 +73,18 @@ export function checkNote(sym, N, px, st, today) {
   return { bad, old, note };
 }
 
+/** What has been decided and concerns many symbols. The page doesn't show it: the texts are written from it. */
+export function checkFacts(list, today = '9999') {
+  if (!Array.isArray(list) || list.length < 4 || list.length > 12) return ['facts: 4 to 12 entries'];
+  return list.flatMap((f, i) => [
+    !(/^\d{4}-\d{2}-\d{2}$/.test(f?.d) && f.d <= today) && `facts ${i + 1}: d is the day it was decided, such as 2026-12-23, and not a day ahead`,
+    !(typeof f?.t === 'string' && f.t.length > 19 && f.t.length < 241) && `facts ${i + 1}: t is one sentence of at most 200 characters`,
+    !(Array.isArray(f?.k) && f.k.length && f.k.every(w => typeof w === 'string' && w.trim().length > 3)) && `facts ${i + 1}: k is a list of words by which an old text gives itself away, 4 letters or more each`,
+  ].filter(Boolean));
+}
 /** Q: the prices by symbol. */
-export function checkWeek(W, Q) {
+export function checkWeek(week, Q) {
+  const { facts, ...W } = week || {};
   const bad = [], old = [], note = [];
   if (W?.picks?.length !== 20) bad.push(`${W?.picks?.length || 0} picks instead of 20`);
   if (!W?.intro) bad.push('no introduction');
@@ -89,7 +99,8 @@ export function checkWeek(W, Q) {
     for (const x of p.src || []) if (!https(x.url)) bad.push(`${p.s}: bad link`);
   }
   for (const c of W?.cal || []) if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(c.t) || !c.name) bad.push(`calendar: ${c.t} ${c.name}`);
-  if (W) through(bad, () => AI.cleanWeek(W, SYMBOLS.map(s => s.s + ' ').join('\n')), W);
+  if (week) through(bad, () => AI.cleanWeek(W, SYMBOLS.map(s => s.s + ' ').join('\n')), W);
+  if (facts) bad.push(...checkFacts(facts));
   return { bad, old, note };
 }
 

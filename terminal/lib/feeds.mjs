@@ -122,18 +122,30 @@ export function weigh(rows, sym, { meta, events }, fine, daily = []) {
     for (const f of fine) { while (rows[i + 1]?.[0] <= f[0]) i++; if (rows[i] && f[0] >= rows[i][0] && f[0] < rows[i][0] + 3600) own.set(i, (own.get(i) || 0) + f[5]); }
     for (const [k, v] of own) if (v) rows[k][5] = v;
   } else {
-    // The bars of today can't add up to more than was traded so far. What is left over sits in the biggest one, usually the opening.
-    const d = days.get(dateIn(sym.tz, meta.regularMarketTime)) || [], over = d.reduce((s, b) => s + b[5], 0) - meta.regularMarketVolume;
-    if (over > meta.regularMarketVolume * 0.03) { const top = d.reduce((a, b) => (b[5] > a[5] ? b : a)); top[5] = Math.max(0, top[5] - over); }
+    whole.set(dateIn(sym.tz, meta.regularMarketTime), meta.regularMarketVolume);
+    for (const [k, d] of days) if (whole.get(k) > 0) capped(d, whole.get(k));
   }
   return rows;
 }
-/** Five-minute bars: a running total is at least everything traded before it that day, and towers over the bars beside it. */
+/** The bars of a day can't add up to more than was traded. If they do, those that tower over the bars beside them are wrong. If there
+ *  is none, what is left over sits in the biggest one, usually the opening. */
+function capped(d, total) {
+  for (let n = 0; n < 8; n++) {
+    const over = d.reduce((s, b) => s + b[5], 0) - total; let top = null, usual = 0; if (over <= total * 0.03) return;
+    d.forEach((b, i) => {
+      const near = [d[i - 2], d[i - 1], d[i + 1], d[i + 2]].map(x => x?.[5]).filter(v => v > 0).sort((x, y) => x - y), u = near[(near.length - 1) >> 1] || 0;
+      if (i && u && b[5] > u * 5 && b[5] - u > over * 0.2 && !(top && top[5] - usual >= b[5] - u)) { top = b; usual = u; }
+    });
+    if (top) { top[5] = usual; continue; }
+    top = d.reduce((a, b) => (b[5] > a[5] ? b : a)); top[5] = Math.max(0, top[5] - over); return;
+  }
+}
+/** Five-minute bars: a running total is about everything traded before it that day or more, and towers over the bars beside it. */
 function steps(d) {
   let sum = 0;
   d.forEach((b, i) => {
     const v = b[5], next = d[i + 1]?.[5], near = [i > 1 ? d[i - 1][5] : 0, next < v * 0.97 ? next : 0].filter(x => x > 0), usual = near.reduce((s, x) => s + x, 0) / near.length;
-    if (i && v >= sum && v > usual * (i > 1 ? 5 : 4) && v - sum < sum * 0.3 + Math.max(...near) * 4) b[5] = Math.round(usual);
+    if (i && v >= sum * (i > 9 && next > usual * 0.1 ? 0.9 : 1) && v > usual * (i > 1 ? 5 : 4) && v - sum < sum * 0.3 + Math.max(...near) * 4) b[5] = Math.round(usual);
     sum += b[5];
   });
 }

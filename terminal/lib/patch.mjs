@@ -1,11 +1,11 @@
 // Puts what a session has written into the old texts and checks the result. Only the parts that change have to be written:
 //   a symbol  { bottom, points, next, "news+": [items], "news-": [numbers], proj: { m1, m6, y1, up, down, flip, src } }
-//   week      { intro, cal, "cal+": [items], themes, picks: { "NVDA": { changed fields } }, order: [symbols] }
+//   week      { intro, cal, "cal+": [items], themes, picks: { "NVDA": { changed fields } }, order: [symbols], facts }
 //   mood      { head, lead, drives, up, down, polls: [items; the same name replaces the old one], "polls-": [names] }
 // Each function returns { text, bad, note }. A text with something in `bad` must not reach the page.
 
 import { BY_ID } from '../public/js/symbols.js';
-import { checkNote, checkWeek, checkMood, style } from './checks.mjs';
+import { checkNote, checkWeek, checkMood, checkFacts, style } from './checks.mjs';
 import { happened } from './due.mjs';
 
 const is = (x, kind) => (kind === 'list' ? Array.isArray(x) : kind === 'text' ? typeof x === 'string' && x.trim() !== '' : !!x && typeof x === 'object' && !Array.isArray(x));
@@ -46,7 +46,7 @@ export function patchNote(sym, N, w, x) {
 /** Q: prices by symbol. */
 export function patchWeek(W, w, x) {
   w = neat(w);
-  const bad = shape(w, { intro: 'text', cal: 'list', 'cal+': 'list', themes: 'list', picks: 'object', order: 'list' }); if (bad.length) return { bad };
+  const bad = shape(w, { intro: 'text', cal: 'list', 'cal+': 'list', themes: 'list', picks: 'object', order: 'list', facts: 'list' }); if (bad.length) return { bad };
   const picks = new Map(W.picks.map(p => [p.s, p])), touched = Object.keys(w.picks || {});
   for (const s of touched) {
     if (!BY_ID.has(s)) { bad.push(`picks: unknown symbol ${s}`); continue; }
@@ -58,6 +58,8 @@ export function patchWeek(W, w, x) {
   const cal = [...(w.cal || W.cal), ...(w['cal+'] || [])].filter(c => !older(String(c?.t).slice(0, 10), x.today, 3)).sort((a, b) => (a.t < b.t ? -1 : a.t > b.t ? 1 : 0));
   const text = { ...W, at: x.now, intro: w.intro || W.intro, cal, themes: w.themes || W.themes, picks: order.map(s => picks.get(s)).filter(Boolean) };
   if (!w.intro) bad.push('intro is missing: it says what drives the week as of now');
+  // A fact that is new gets the time, so that the texts written before it can be found.
+  if (w.facts) { bad.push(...checkFacts(w.facts, x.today)); text.facts = w.facts.map(f => ({ ...f, at: W.facts?.find(o => o.t === f?.t)?.at || x.now })); }
   if (!bad.length) { const c = checkWeek(text, x.Q); bad.push(...c.bad, ...c.old.map(t => `${t}. Write this entry again or take another symbol`)); }
   return { text, bad: [...bad, ...style(w)], note: [] };
 }
