@@ -41,6 +41,11 @@ export function crossed(points, px) {
   const near = v => v > px / 3 && v < px * 3, L = levelsOf(points);
   return [...L.low.filter(v => near(v) && v > px * 1.0005).map(v => `support ${v} is above the price`), ...L.high.filter(v => near(v) && v < px * 0.9995).map(v => `resistance ${v} is below the price`)];
 }
+/** Levels that were broken after the text was written, although the price is back now. hi, lo: its range since then. */
+export function pierced(points, px, hi, lo) {
+  const near = v => v > px / 3 && v < px * 3, L = levelsOf(points);
+  return [...L.low.filter(v => near(v) && v <= px * 1.0005 && v > lo * 1.002).map(v => `support ${v} was broken, the price went down to ${lo}`), ...L.high.filter(v => near(v) && v >= px * 0.9995 && v < hi * 0.998).map(v => `resistance ${v} was broken, the price went up to ${hi}`)];
+}
 
 /** px: the price now. st: its daily statistics. today: the day of the prices. */
 export function checkNote(sym, N, px, st, today) {

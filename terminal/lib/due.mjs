@@ -3,7 +3,7 @@
 // due after about a day for the main symbols, a day and a half for the weekly list and two and a half days for the others.
 
 import { tzOffset } from '../public/js/data.js';
-import { crossed } from './checks.mjs';
+import { crossed, pierced } from './checks.mjs';
 import { about, matters } from './wire.mjs';
 
 const NY = 'America/New_York';
@@ -44,7 +44,8 @@ export const overtaken = (facts, at, parts) => { const t = parts.filter(Boolean)
 const PACE = { core: 22, pick: 30, rest: 60 };                                                 // hours that count as one point
 const WIDE = new Set(['NQ', 'ES', 'YM', 'RTY', 'GC', 'US10Y', 'DXY', 'EURUSD', 'VIX']);      // these live from the data of the whole economy
 /**
- * N: the notes. x: { now, px, then: the price when the briefing was written, vol: a year’s volatility, heads: headlines, macro: from common(), pick: on the weekly list, facts: what has been decided }.
+ * N: the notes. x: { now, px, then: the price when the briefing was written, vol: a year’s volatility, heads: headlines, macro: from common(), pick: on the weekly list, facts: what has been decided,
+ *   since: { hi, lo, record, low }: its range after the briefing was written, and if that set a record or the lowest price in a year }.
  * Returns { score, why, proj }: points, the reasons in words, and what speaks for new projections.
  */
 export function need(sym, N, x) {
@@ -58,7 +59,8 @@ export function need(sym, N, x) {
   const past = (B.next || []).filter(n => { const t = happened(n); return t <= x.now && t > at; }), mine = past.filter(n => !x.macro(n)), all = past.filter(n => x.macro(n));
   if (mine.length) { score += 1.2; why.push(`happened: ${mine.map(n => n.e).join('; ')}`); }
   if (all.length) { score += WIDE.has(sym.s) ? 0.9 : 0.2; if (WIDE.has(sym.s)) why.push(`happened: ${all.map(n => n.e).join('; ')}`); }
-  const gone = crossed(B.points, x.px); score += Math.min(3, gone.length) * 0.15; if (gone.length) why.push(gone.join(', '));
+  const S = x.since, gone = [...crossed(B.points, x.px), ...(S ? pierced(B.points, x.px, S.hi, S.lo) : [])]; score += Math.min(3, gone.length) * 0.15; if (gone.length) why.push(gone.join(', '));
+  if (S?.record || S?.low) { score += 0.6; why.push(S.record ? `a new record since the text: ${S.hi}` : `the lowest price in a year since the text: ${S.lo}`); }
   const late = overtaken(x.facts, at, [B.bottom, ...B.points, ...(B.next || []).map(n => `${n.e} ${n.note || ''}`), ...(B.news || []).map(n => n.h)]), open = overtaken(x.facts, pAt, [...['m1', 'm6', 'y1'].map(k => P[k].why), ...P.up, ...P.down, P.flip]);
   if (late.length) { score += 0.6; why.push(`decided since the text: ${late.map(f => f.t).join(' ')}`); }
   if (hours > 20) why.push(`${Math.round((x.now - at) / 36e5)} hours old`);

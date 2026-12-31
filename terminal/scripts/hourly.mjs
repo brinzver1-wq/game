@@ -146,10 +146,17 @@ async function world() {
 }
 /** The price at a moment, from the five-minute bars. */
 function priceAt(b, at) { if (!b?.n) return NaN; let i = b.n - 1; while (i > 0 && b.t[i] * 1000 > at) i--; return b.c[i]; }
+/** The range of the price since a moment, and if that set a record or the lowest price in a year. */
+function since(f, d, at) {
+  let hi = -Infinity, lo = Infinity, top = -Infinity, floor = Infinity; const old = at / 1000;
+  for (let i = 0; i < d.n && d.t[i] + 86400 <= old; i++) { top = Math.max(top, d.h[i]); if (d.t[i] > old - 366 * 86400) floor = Math.min(floor, d.l[i]); }
+  for (let i = 0; i < (f?.n || 0); i++) if (f.t[i] >= old) { hi = Math.max(hi, f.h[i]); lo = Math.min(lo, f.l[i]); } else { top = Math.max(top, f.h[i]); floor = Math.min(floor, f.l[i]); }
+  return hi > 0 && top > 0 ? { hi, lo, record: hi > top, low: lo < floor } : null;
+}
 const statsFor = (w, s) => dailyStats(w.daily.get(s), w.Q[s].p);
 function needOf(w, sym) {
   const N = w.notes.get(sym.s), q = w.Q[sym.s]; if (!q || !w.daily.get(sym.s)) return null;
-  return need(sym, N, { now: w.now, px: outer(q), then: priceAt(w.five.get(sym.s), time(N?.brief?.at)), vol: statsFor(w, sym.s).vol, heads: w.heads[sym.s], macro: w.macro, pick: w.W?.picks.some(p => p.s === sym.s), facts: w.W?.facts });
+  return need(sym, N, { now: w.now, px: outer(q), then: priceAt(w.five.get(sym.s), time(N?.brief?.at)), since: since(w.five.get(sym.s), w.daily.get(sym.s), time(N?.brief?.at)), vol: statsFor(w, sym.s).vol, heads: w.heads[sym.s], macro: w.macro, pick: w.W?.picks.some(p => p.s === sym.s), facts: w.W?.facts });
 }
 async function choose(state) {
   const w = await world(), list = SYMBOLS.map(sym => ({ s: sym.s, ...needOf(w, sym) })).filter(x => x.score >= 0).sort((a, b) => b.score - a.score);
