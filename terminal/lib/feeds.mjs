@@ -41,6 +41,12 @@ export const dayOf = (sym, t) => new Date(tradeDay(sym, t) * 864e5).toISOString(
 
 /** Rows of [time, open, high, low, close, volume]; time is a date for daily bars, else epoch seconds. tail: only the newest. */
 export async function bars(id, base, tail = false) {
+  const rows = await fetched(id, base, tail);
+  // On a day without trading Ljubljana has nothing new, and at times the source knows no short ranges. A page that slept
+  // through the last session still needs it, so then the newest bars are the end of the whole series.
+  return rows.length || !tail ? rows : (await kept(id, base, 6e4)).slice(-300);
+}
+async function fetched(id, base, tail) {
   const sym = BY_ID.get(id);
   if (!sym || !SEC[base]) throw new Error('Unknown series');
   // An empty series is a failure, so that nobody keeps it: the next request asks again. Only the newest bars may be missing.
