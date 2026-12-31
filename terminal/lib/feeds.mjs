@@ -44,7 +44,9 @@ export async function bars(id, base, tail = false) {
   const rows = await fetched(id, base, tail);
   // On a day without trading Ljubljana has nothing new, and at times the source knows no short ranges. A page that slept
   // through the last session still needs it, so then the newest bars are the end of the whole series.
-  return rows.length || !tail ? rows : (await kept(id, base, 6e4)).slice(-300);
+  if (rows.length || !tail) return rows;
+  const month = base === '1h' && tail !== 'month' && !BY_ID.get(id).isin ? await fetched(id, base, 'month').catch(() => []) : [];
+  return month.length ? month : (await kept(id, base, 6e4)).slice(-300);
 }
 async function fetched(id, base, tail) {
   const sym = BY_ID.get(id);
@@ -66,10 +68,10 @@ async function fetched(id, base, tail) {
   if (sym.byTime && (base !== '1d' || sym.dry)) for (const b of rows) b[5] = 0;
   const gauge = sym.type === 'index' && sym.dry;
   if (base === '1d') {
-    rows = await filled(rows, r, sym, () => ask('interval=5m&range=5d'));
+    const sent = rows; rows = await filled(rows, r, sym, async () => { const j = await ask('interval=5m&range=5d'); return j.chart?.result?.[0]?.timestamp?.length ? j : ask('interval=5m&range=1mo'); });
     const fix = gauge ? steady : { future: mend, currency: closed }[sym.type];
     const out = fix ? fix(rows, fromHours(sym, await bars(id, '1h', tail && 'month').catch(() => []))) : rows;
-    return sym.type === 'future' ? settled(out, rows, sym) : out;
+    return sym.type === 'future' ? settled(out, sent, sym) : out;
   }
   if (gauge) return steady(rows);
   if (sym.type !== 'stock') return rows;
@@ -283,7 +285,7 @@ export async function quotes(ids, patient = false) {
     const [today] = await Promise.all([lines(part, '1d'), soon(recall(part), 6000), soon(days(part), 6000)]);
     for (const [s, { m, rows }] of today) {
       if (!m.regularMarketPrice || !m.regularMarketTime) continue;
-      const q = out[s.s] = { p: m.regularMarketPrice, pc: before(s, m.regularMarketTime) ?? m.previousClose ?? m.chartPreviousClose, t: m.regularMarketTime, spark: thin(path(s, rows), 40) };
+      const q = out[s.s] = { p: m.regularMarketPrice, pc: before(s, m.regularMarketTime) ?? m.previousClose ?? m.chartPreviousClose, t: m.regularMarketTime, spark: thin(path(s, rows, m), 40) };
       if (s.type === 'stock' && m.hasPrePostMarketData && m.fulldayPrice > 0 && m.fulldayPrice !== q.p && !open(m)) q.x = m.fulldayPrice;
     }
   }));
@@ -303,10 +305,15 @@ async function lines(part, range) {
   return out;
 }
 const SESSION = 78, past = new Map();            // five-minute steps in a US trading day; closes of the last days
-/** Fetch the days before today now and then: they hardly change. Without them the line is just today's. */
+/** Fetch the days before today now and then: they hardly change. Without them the line is just today's.
+ *  For some symbols the source knows no short ranges (all futures, since the end of 2026). Their line comes from the candles. */
 async function recall(part) {
-  const due = part.filter(s => !(Date.now() - past.get(s)?.at < 1800e3)); if (!due.length) return;
-  for (const [s, { rows }] of await lines(due, '5d').catch(() => [])) past.set(s, { at: Date.now(), rows });
+  const due = part.filter(s => !(Date.now() - past.get(s)?.at < (past.get(s)?.now ? 600e3 : 1800e3))); if (!due.length) return;
+  await Promise.all([...await lines(due, '5d').catch(() => [])].map(async ([s, { rows }]) => {
+    if (rows.length) return past.set(s, { at: Date.now(), rows });
+    const all = (await kept(s.s, '5m', 6e4)).slice(-400).map(b => [b[0], +b[4].toFixed(4)]), d = all.length && dayOf(s, all.at(-1)[0]);
+    if (d) past.set(s, { at: Date.now(), rows: all, now: all.filter(r => dayOf(s, r[0]) === d) });
+  }));
 }
 /** Yahoo's previous close is a day too old for some indices and currencies, so theirs comes from the daily bars. */
 const daily = new Map();
@@ -315,7 +322,8 @@ async function days(part) {
 }
 const before = (s, t) => daily.get(s)?.rows.findLast(r => r[0] < dayOf(s, t))?.[4];
 /** Today so far, led in by the session before: at least one full trading day, and always the step from the last close to today. */
-function path(s, today) {
+function path(s, today, m) {
+  if (!today.length && past.get(s)?.now) today = [...past.get(s).now.filter(r => r[0] <= m.regularMarketTime), [m.regularMarketTime, m.regularMarketPrice]];
   const start = today[0]?.[0] ?? Infinity, before = (past.get(s)?.rows || []).filter(r => r[0] < start);
   return [...before.slice(-Math.max(6, SESSION - today.length)), ...today].map(r => r[1]);
 }
